@@ -759,6 +759,13 @@ ${no}
       await logError(no, '出品文作成', e.message);
       await setNote(no, '出品文作成エラー：' + e.message, STATUS.ERROR);
     }
+    // 価格が空なら AI の提案を入れておく（失敗しても登録は残る）
+    if (!toNum(payload.startPrice)) {
+      try {
+        const p = await apiSuggestPrice(no, '');
+        await setCells(row, { [COL.START_PRICE]: p.startPrice, [COL.BUY_PRICE]: toNum(payload.buyPrice) || p.buyPrice });
+      } catch (e) { if (e.code === 'LOGIN') throw e; }
+    }
     return apiGetItem(no);
   }
 
@@ -962,6 +969,19 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
     }
     return { name: `${no}_写真.zip`, data: await zip.generateAsync({ type: 'base64' }) };
   }
+  /** スマホの共有メニューで送るための写真ファイル */
+  async function apiGetPhotoFiles(no) {
+    const folderId = await getFolderIdForNo(no);
+    if (!folderId) throw new Error('写真フォルダが見つかりません');
+    const files = await sortedImageFiles(folderId);
+    if (!files.length) throw new Error('写真がありません');
+    const out = [];
+    for (let i = 0; i < files.length; i++) {
+      const b = await fileBlob(files[i].id);
+      out.push(new File([b], `${no}_${String(i + 1).padStart(2, '0')}.jpg`, { type: b.type || 'image/jpeg' }));
+    }
+    return out;
+  }
 
   // ============================================================
   // 小さな道具
@@ -1007,7 +1027,7 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
   const API = {
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, setupSheets: setupSheets, onLoginNeeded: null,
     apiInit, apiListItems, apiGetItem, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
-    apiMarkListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiAddPhotos, apiDeletePhoto, apiDownloadPhotosZip,
+    apiMarkListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiAddPhotos, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
     _test: { colL, toNum, yen, folderName, parseJsonLoose, addHistoryText, isTrue }
   };
   window.API = API;

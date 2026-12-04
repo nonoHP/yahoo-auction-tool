@@ -91,6 +91,7 @@
   .camBtnTop { background:rgba(255,255,255,.15); color:#fff; border:0; border-radius:999px; padding:8px 16px; font-size:15px; cursor:pointer; }
   .spinner { width:36px; height:36px; border:4px solid #ddd; border-top-color:var(--main); border-radius:50%; animation:spin 1s linear infinite; margin-bottom:12px; }
   @keyframes spin { to { transform:rotate(360deg); } }
+  button.small { padding:8px 10px; font-size:13px; flex:1; }
   details summary { cursor:pointer; color:var(--sub); font-size:14px; }
   .hidden { display:none !important; }
   #btnLogin { font-size:12px; font-weight:normal; border:1px solid var(--main); color:var(--main); background:#fff; border-radius:999px; padding:3px 10px; cursor:pointer; }
@@ -325,7 +326,7 @@
 let STATE = {
   conditions: [], yahooConditions: [], shipDaysOptions: [], templates: [],
   titleMax: 65, discountRate: 0, hardToSell: 3,
-  items: [], filter: 'すべて', cond: '', tpl: '自動', current: null, dirty: false, listingDirty: false
+  items: [], filter: '出品待ち', cond: '', tpl: '自動', current: null, dirty: false, listingDirty: false
 };
 let PHOTOS = [];
 let QUEUE = [];       // {id, label, files, payload, state:'待ち'|'処理中'|'完了'|'エラー', no, error}
@@ -696,7 +697,7 @@ function renderQueue() {
 async function refreshList() { STATE.items = await call('apiListItems'); if (!$('viewList').classList.contains('hidden')) renderList(); }
 
 function renderStatusChips() {
-  renderChips('statusChips', ['すべて', '要対応', '発送待ち', '解析済', '生成済', '出品済', '未落札', '落札済', 'エラー'], STATE.filter,
+  renderChips('statusChips', ['出品待ち', 'すべて', '要対応', '発送待ち', '解析済', '生成済', '出品済', '未落札', '落札済', 'エラー'], STATE.filter,
     s => { STATE.filter = s; renderStatusChips(); renderList(); });
 }
 
@@ -706,7 +707,7 @@ function renderList() {
   box.innerHTML = '';
   renderSummary();
   const items = STATE.items.filter(it =>
-    (STATE.filter === 'すべて' || (STATE.filter === '要対応' ? needsAction(it) : STATE.filter === '発送待ち' ? waitingShip(it) : it.status === STATE.filter)) &&
+    (STATE.filter === 'すべて' || (STATE.filter === '出品待ち' ? it.status === '生成済' : STATE.filter === '要対応' ? needsAction(it) : STATE.filter === '発送待ち' ? waitingShip(it) : it.status === STATE.filter)) &&
     (!q || (it.no + ' ' + it.name + ' ' + it.model + ' ' + it.title).toLowerCase().includes(q)));
   if (!items.length) { box.innerHTML = '<p style="color:#777">該当する商品はありません。</p>'; return; }
   items.forEach(it => {
@@ -734,6 +735,15 @@ function renderList() {
       c.appendChild(m);
     }
     c.onclick = () => loadDetail(it.no);
+    if (it.status === '生成済') {
+      const bar = document.createElement('div'); bar.className = 'row'; bar.style.marginTop = '8px';
+      [['① まとめコピー', () => quickCopy(it.no)], ['② 写真を送る', () => sharePhotos(it.no)], ['③ 出品した', () => quickListed(it.no)]].forEach(([label, fn]) => {
+        const b = document.createElement('button'); b.textContent = label; b.className = 'small';
+        b.onclick = ev => { ev.stopPropagation(); fn(); };
+        bar.appendChild(b);
+      });
+      c.appendChild(bar);
+    }
     box.appendChild(c);
   });
 }
@@ -916,16 +926,48 @@ function setDeal(d) {
   const no = STATE.current.no;
   withItem('記録しています...', () => call('apiSetDeal', no, d), d + 'にしました');
 }
-function copyAll() {
-  const it = STATE.current;
-  const text = [
-    '【タイトル】', $('dTitle').value.trim(), '',
-    '【商品の状態】', $('fYCond').value || '（未選択）',
-    '【カテゴリ】', $('fCategory').value || '（未入力）',
-    '【開始価格】', $('fStart').value || '（未入力）', '【即決価格】', $('fBuy').value || '（なし）',
-    '【出品期間】', ($('fDuration').value || '') + '日', '【発送までの日数】', $('fShipDays').value || '',
-    '', '【説明文】', $('dDesc').value
+function listingText(f) {
+  return [
+    '【タイトル】', String(f.title || '').trim(), '',
+    '【商品の状態】', f.yahooCondition || '（未選択）',
+    '【カテゴリ】', f.category || '（未入力）',
+    '【開始価格】', f.startPrice || '（未入力）', '【即決価格】', f.buyPrice || '（なし）',
+    '【出品期間】', (f.duration || '') + '日', '【発送までの日数】', f.shipDays || '',
+    '', '【説明文】', f.desc || ''
   ].join('\n');
+}
+async function quickCopy(no) {
+  busy('読み込んでいます...');
+  try { copyText(listingText(await call('apiGetItem', no))); } catch (e) { showMsg(errText(e)); }
+  busy('');
+}
+const SHARE = {};
+async function sharePhotos(no) {
+  if (!navigator.canShare) { toast('このブラウザは共有に対応していません。詳細画面のZIPを使ってください'); return; }
+  if (!SHARE[no]) {
+    busy('写真を読み込んでいます...');
+    try { SHARE[no] = await call('apiGetPhotoFiles', no); } catch (e) { busy(''); showMsg(errText(e)); return; }
+    busy('');
+  }
+  try {
+    await navigator.share({ files: SHARE[no] });
+  } catch (e) {
+    if (e.name === 'NotAllowedError') toast('準備できました。もう一度「写真を送る」を押してください');
+    else if (e.name !== 'AbortError') showMsg(errText(e));
+  }
+}
+async function quickListed(no) {
+  busy('記録しています...');
+  try { await call('apiMarkListed', no, true); delete SHARE[no]; await refreshList(); toast(no + ' を出品済にしました'); } catch (e) { showMsg(errText(e)); }
+  busy('');
+}
+function copyAll() {
+  copyText(listingText({
+    title: $('dTitle').value, yahooCondition: $('fYCond').value, category: $('fCategory').value,
+    startPrice: $('fStart').value, buyPrice: $('fBuy').value, duration: $('fDuration').value, shipDays: $('fShipDays').value, desc: $('dDesc').value
+  }));
+}
+function copyText(text) {
   const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
   let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
   ta.remove();
