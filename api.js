@@ -45,6 +45,7 @@
 
   // 「設定」シートの初期値（シートで書きかえれば、コードを触らずに変えられる）
   const DEFAULT_SETTINGS = [
+    ['Gemini APIキー', '', 'ここに貼ると、どの端末でもキーを入れずに使える（このシートは自分だけが見られる状態にしておく）'],
     ['モデル名', 'gemini-3.5-flash-lite', 'Geminiのモデル名（2026/12/4時点で安定版・終了予定なし。画質重視なら gemini-3.8-flash）'],
     ['タイトル上限', '65', 'ヤフオクのタイトル上限（文字）'],
     ['発送について',
@@ -104,7 +105,7 @@
   function saveCfg(c) { localStorage.setItem(CFG_KEY, JSON.stringify(c)); _settingsCache = null; _templatesCache = null; }
   function need(name) {
     const v = cfg()[name];
-    if (!v) throw new Error('「設定」タブで ' + ({ sheetId: 'スプレッドシートID', folderId: '写真の親フォルダID', clientId: 'GoogleのクライアントID', geminiKey: 'Gemini APIキー' }[name] || name) + ' を入れてください');
+    if (!v) throw new Error('「設定」タブで ' + ({ sheetId: 'スプレッドシートID', folderId: '写真の親フォルダID', clientId: 'GoogleのクライアントID', geminiKey: 'Gemini APIキー' }[name] || name) + ' を入れてください' + (name === 'geminiKey' ? '（スプレッドシートの「設定」シートの「Gemini APIキー」に貼ってもよい）' : ''));
     return v;
   }
 
@@ -267,6 +268,8 @@
     try {
       (await getValues(`${q(SETTINGS_SHEET)}!A2:B`)).forEach(r => { if (r[0] && r[1] !== undefined && r[1] !== '') map[r[0]] = String(r[1]); });
     } catch (e) { if (e.code === 'LOGIN') throw e; }
+    const sheetKey = String(map['Gemini APIキー'] || '').trim();
+    if (sheetKey && !cfg().geminiKey) { const c = cfg(); c.geminiKey = sheetKey; localStorage.setItem(CFG_KEY, JSON.stringify(c)); }
     _settingsCache = {
       model: map['モデル名'],
       titleMax: Number(map['タイトル上限']) || 65,
@@ -601,7 +604,7 @@ ${no}
     await setupSheets(false);
     const s = await getSettings();
     return {
-      ready: true, loggedIn: true, hasKey: !!c.geminiKey,
+      ready: true, loggedIn: true, hasKey: !!cfg().geminiKey,
       conditions: CONDITIONS, yahooConditions: YAHOO_CONDITIONS, shipDaysOptions: s.shipDaysOptions,
       templates: (await getTemplates()).map(t => t.name), titleMax: s.titleMax, discountRate: s.discountRate,
       hardToSell: s.hardToSell, items: await apiListItems()
