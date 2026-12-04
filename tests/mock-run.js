@@ -1,0 +1,247 @@
+/**
+ * 模擬テスト：Google スプレッドシート・ドライブ・Gemini を偽物に置きかえて、api.js の全機能を通しで動かす。
+ * 実行：node tests/mock-run.js   （ログインもキーも要らない。本物の Google には一切つながない）
+ */
+'use strict';
+const assert = require('assert');
+const path = require('path');
+
+// ---------- ブラウザの代わり ----------
+const store = {};
+global.window = global;
+global.localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+global.sessionStorage = { getItem: k => store['s:' + k] ?? null, setItem: (k, v) => { store['s:' + k] = String(v); }, removeItem: k => { delete store['s:' + k]; } };
+global.FileReader = class {
+  readAsDataURL(blob) { blob.arrayBuffer().then(b => { this.result = `data:${blob.type};base64,` + Buffer.from(b).toString('base64'); this.onload(); }); }
+};
+localStorage.setItem('yahooTool.cfg', JSON.stringify({ sheetId: 'SHEET', folderId: 'PARENT', clientId: 'CID', geminiKey: 'KEY' }));
+sessionStorage.setItem('yahooTool.token', JSON.stringify({ token: 'TOKEN', exp: Date.now() + 3600e3 }));
+
+// ---------- 偽のスプレッドシート ----------
+const sheets = {
+  '2026': [[], [], ['', 'ナンバー', '商品名'], ['', 'G0001', '古い商品', 'X1', 'メーカーA', '', '', '', '・仕様', 'TRUE', '', '中古', '', '', '古いタイトル', '古い説明']],
+};
+let colCount = 20;
+function letterToNum(l) { let n = 0; for (const c of l) n = n * 26 + c.charCodeAt(0) - 64; return n; }
+function parseRange(r) {
+  const m = r.match(/^'((?:[^']|'')+)'!([A-Z]+)(\d+)?(?::([A-Z]+)(\d+)?)?$/);
+  if (!m) throw new Error('範囲を読めない: ' + r);
+  return { sheet: m[1].replace(/''/g, "'"), c1: letterToNum(m[2]), r1: Number(m[3] || 1), c2: m[4] ? letterToNum(m[4]) : letterToNum(m[2]), r2: m[5] ? Number(m[5]) : (m[4] ? Infinity : Number(m[3] || 1)) };
+}
+function readRange(r) {
+  const p = parseRange(r); const sh = sheets[p.sheet]; if (!sh) throw new Error('シートなし ' + p.sheet);
+  const out = [];
+  for (let i = p.r1; i <= Math.min(p.r2, sh.length); i++) {
+    const row = sh[i - 1] || []; const vals = [];
+    for (let c = p.c1; c <= p.c2; c++) { const v = row[c - 1]; vals.push(v === undefined || v === null ? '' : (typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : String(v))); }
+    while (vals.length && vals[vals.length - 1] === '') vals.pop();
+    out.push(vals);
+  }
+  while (out.length && !out[out.length - 1].length) out.pop();
+  return out;
+}
+function writeRange(r, values) {
+  const p = parseRange(r); const sh = sheets[p.sheet]; if (!sh) throw new Error('シートなし ' + p.sheet);
+  values.forEach((vals, i) => {
+    const ri = p.r1 + i - 1; while (sh.length <= ri) sh.push([]);
+    vals.forEach((v, j) => { if (typeof v === 'object' && v !== null) throw new Error('マスに物を書いた: ' + JSON.stringify(v)); sh[ri][p.c1 + j - 1] = v; });
+  });
+}
+
+// ---------- 偽のドライブ ----------
+const files = { PARENT: { id: 'PARENT', name: '親', mimeType: 'application/vnd.google-apps.folder', parents: [] } };
+let fileSeq = 0;
+function driveQuery(qs) {
+  const parent = (qs.match(/'([^']+)' in parents/) || [])[1];
+  return Object.values(files).filter(f => !f.trashed && (!parent || f.parents.includes(parent)) &&
+    (!/mimeType='application\/vnd.google-apps.folder'/.test(qs) || f.mimeType === 'application/vnd.google-apps.folder') &&
+    (!/mimeType contains 'image\/'/.test(qs) || f.mimeType.startsWith('image/')) &&
+    (!/name contains '([^']+)'/.test(qs) || f.name.includes(qs.match(/name contains '([^']+)'/)[1])));
+}
+
+// ---------- 偽の Gemini ----------
+const geminiCalls = [];
+let expectUrlInfo = true;
+function geminiAnswer(body) {
+  const text = body.contents[0].parts[0].text;
+  const imgs = body.contents[0].parts.filter(p => p.inlineData).length;
+  geminiCalls.push({ kind: text.slice(0, 20).trim(), imgs, json: !!body.generationConfig, tools: !!body.tools });
+  if (text.includes('「商品名」「型式」')) return JSON.stringify({ productName: 'ポータブル/モニター', model: 'PM-15', manufacturer: 'テック', year: '2024', type: '家電・PC周辺' });
+  if (text.includes('の仕様をWeb知識')) return '・画面：15.6インチ\n・端子：USB-C';
+  if (text.includes('URLのページを読み')) return '・重さ：700g';
+  if (text.includes('修正指示が入りました')) return JSON.stringify({ title: '【美品】テック★モニター★PM-15', description: '直した説明' });
+  if (text.includes('タイトルと商品説明文を作成')) {
+    if (expectUrlInfo) assert(text.includes('・重さ：700g'), '追加URLの情報がプロンプトに入っていない');
+    assert(text.includes(expectUrlInfo ? '通電・動作確認の範囲' : 'レンズのカビ'), '型の「状態に必ず書く項目」が入っていない');
+    return JSON.stringify({ imei: '', title: '【未使用】テック★ポータブルモニター★PM-15\n★15.6インチ', description: '【本商品について】\nテスト', yahooCondition: '未使用', category: '家電 > モニター > 15インチ' });
+  }
+  throw new Error('想定外のプロンプト: ' + text.slice(0, 80));
+}
+
+// ---------- fetch の代わり ----------
+const calls = [];
+function res(status, body, type) {
+  const isBlob = body instanceof Blob;
+  return { ok: status >= 200 && status < 300, status, text: async () => isBlob ? '' : (typeof body === 'string' ? body : JSON.stringify(body)),
+    json: async () => (typeof body === 'string' ? JSON.parse(body) : body), blob: async () => isBlob ? body : new Blob([String(body)], { type: type || 'text/plain' }) };
+}
+global.fetch = async (url, opts = {}) => {
+  const u = new URL(url); const method = opts.method || 'GET'; calls.push(method + ' ' + u.pathname);
+  if (u.host === 'generativelanguage.googleapis.com') {
+    assert.strictEqual(opts.headers['x-goog-api-key'], 'KEY');
+    const body = JSON.parse(opts.body);
+    return res(200, { candidates: [{ content: { parts: [{ text: geminiAnswer(body) }] } }] });
+  }
+  assert.strictEqual(opts.headers.Authorization, 'Bearer TOKEN', 'トークンが付いていない: ' + url);
+  if (u.host === 'sheets.googleapis.com') {
+    const p = decodeURIComponent(u.pathname.replace('/v4/spreadsheets/SHEET', ''));
+    if (p === '' && method === 'GET') return res(200, { sheets: Object.keys(sheets).map((t, i) => ({ properties: { sheetId: i, title: t, gridProperties: { columnCount: t === '2026' ? colCount : 26 } } })) });
+    if (p === ':batchUpdate') {
+      for (const r of JSON.parse(opts.body).requests) {
+        if (r.addSheet) sheets[r.addSheet.properties.title] = [];
+        if (r.appendDimension) colCount += r.appendDimension.length;
+      }
+      return res(200, {});
+    }
+    if (p === '/values:batchGet') return res(200, { valueRanges: u.searchParams.getAll('ranges').map(r => ({ values: readRange(r) })) });
+    if (p === '/values:batchUpdate') { for (const d of JSON.parse(opts.body).data) writeRange(d.range, d.values); return res(200, {}); }
+    let m;
+    if ((m = p.match(/^\/values\/(.+):append$/))) { const sh = sheets[parseRange(m[1]).sheet]; sh.push(JSON.parse(opts.body).values[0]); return res(200, {}); }
+    if ((m = p.match(/^\/values\/(.+)$/))) {
+      if (method === 'GET') return res(200, { values: readRange(m[1]) });
+      if (method === 'PUT') { writeRange(m[1], JSON.parse(opts.body).values); return res(200, {}); }
+    }
+  }
+  if (u.host === 'www.googleapis.com') {
+    if (u.pathname === '/drive/v3/files' && method === 'GET') return res(200, { files: driveQuery(u.searchParams.get('q')) });
+    if (u.pathname === '/drive/v3/files' && method === 'POST') { const b = JSON.parse(opts.body); const id = 'F' + (++fileSeq); files[id] = { id, name: b.name, mimeType: b.mimeType, parents: b.parents }; return res(200, { id }); }
+    if (u.pathname === '/upload/drive/v3/files') {
+      const text = await opts.body.text();
+      const meta = JSON.parse(text.match(/\r\n\r\n(\{.*?\})\r\n/)[1]);
+      const id = 'F' + (++fileSeq); files[id] = { id, name: meta.name, mimeType: 'image/jpeg', parents: meta.parents, data: opts.body };
+      return res(200, { id });
+    }
+    let m;
+    if ((m = u.pathname.match(/^\/drive\/v3\/files\/(.+)$/))) {
+      const f = files[decodeURIComponent(m[1])]; if (!f) return res(404, { error: { message: 'File not found' } });
+      if (method === 'PATCH') { Object.assign(f, JSON.parse(opts.body)); return res(200, {}); }
+      if (u.searchParams.get('alt') === 'media') return res(200, new Blob(['jpegdata'], { type: 'image/jpeg' }));
+      return res(200, { parents: f.parents });
+    }
+  }
+  throw new Error('想定外の呼び出し: ' + method + ' ' + url);
+};
+
+// ---------- 動かす ----------
+require(path.join(__dirname, '..', 'api.js'));
+const API = global.API;
+const img = n => ({ name: `0${n}_p.jpg`, mime: 'image/jpeg', data: Buffer.from('img' + n).toString('base64') });
+const C = n => sheets['2026'][n.row - 1];
+const ok = (label) => console.log('OK  ' + label);
+
+(async () => {
+  const init = await API.apiInit();
+  assert(init.ready && init.loggedIn && init.hasKey);
+  assert.strictEqual(sheets['2026'][2][20], 'ステータス', 'U3 の見出し');
+  assert.strictEqual(sheets['2026'][2][35], '出品・価格の履歴', 'AJ3 の見出し');
+  assert(sheets['設定'].length > 5 && sheets['説明文の型'].length === 8 && sheets['ログ'].length === 1, '設定・型・ログのシート');
+  assert.strictEqual(init.items.length, 1); assert.strictEqual(init.items[0].status, '生成済');
+  ok('開いたときのシート準備と一覧（古い行は「生成済」）');
+
+  // 2回目の準備で設定シートを二重に足さない
+  const before = sheets['設定'].length; await API.setupSheets(false); assert.strictEqual(sheets['設定'].length, before);
+  ok('シート準備は2回目に何も足さない');
+
+  const item = await API.apiRegisterItem({ images: [img(1), img(2)], condition: '未使用', memo: '箱あり', returnable: true, smartphone: false, addUrl: 'https://example.com/p', template: '自動', startPrice: '1,500', buyPrice: '' });
+  assert.strictEqual(item.no, 'G0002');
+  assert.strictEqual(item.name, 'ポータブル/モニター');
+  assert.strictEqual(item.template, '家電・PC周辺');
+  assert.strictEqual(item.status, '生成済');
+  assert.strictEqual(item.title, '【未使用】テック★ポータブルモニター★PM-15★15.6インチ', 'タイトルの改行を消す');
+  assert.strictEqual(item.yahooCondition, '未使用'); assert.strictEqual(item.category, '家電 > モニター > 15インチ');
+  assert.strictEqual(item.startPrice, '1500'); assert.strictEqual(item.duration, '7'); assert.strictEqual(item.shipDays, '1～2日');
+  assert.strictEqual(item.returnable, true); assert.strictEqual(item.condition, '未使用\n箱あり');
+  const folder = Object.values(files).find(f => f.name === 'G0002_ポータブル_モニター_PM-15');
+  assert(folder, 'フォルダ名 G0002_商品名_型式（/ は _ に）');
+  assert.strictEqual(Object.values(files).filter(f => f.parents.includes(folder.id)).length, 2, '写真2枚');
+  assert(item.folderUrl.endsWith(folder.id));
+  assert.strictEqual(sheets['2026'][4][0], undefined, 'A列は触らない');
+  ok('新規登録（解析→フォルダ→1行→出品文）');
+
+  const list = await API.apiListItems();
+  assert.deepStrictEqual(list.map(x => x.no), ['G0002', 'G0001']);
+  assert.strictEqual(list[0].startPrice, '1500');
+  ok('一覧（新しい順）');
+
+  let it = await API.apiRefine('G0002', '美品に', '');
+  assert.strictEqual(it.title, '【美品】テック★モニター★PM-15'); assert.strictEqual(it.desc, '直した説明');
+  it = await API.apiSaveFinal('G0002', '手直しタイトル', '手直し説明');
+  assert.strictEqual(it.title, '手直しタイトル');
+  ok('AIで直す・手直しの保存');
+
+  it = await API.apiUpdateListing('G0002', { yahooCondition: 'やや傷や汚れあり', category: 'カテ', startPrice: '2000', buyPrice: '3,000', duration: '5', shipDays: '2～3日' });
+  assert.strictEqual(it.yahooCondition, 'やや傷や汚れあり'); assert.strictEqual(it.buyPrice, '3000'); assert.strictEqual(it.duration, '5');
+  ok('出品の項目の保存');
+
+  it = await API.apiMarkListed('G0002', true);
+  assert.strictEqual(it.status, '出品済'); assert(it.listedAt); assert(/出品 開始2,000円/.test(it.history));
+  it = await API.apiMarkUnsold('G0002'); assert.strictEqual(it.status, '未落札');
+  it = await API.apiRelist('G0002', '1800', '');
+  assert.strictEqual(it.status, '出品済'); assert.strictEqual(it.relistCount, 1); assert.strictEqual(it.startPrice, '1800'); assert.strictEqual(it.buyPrice, '3000');
+  assert(/再出品1回目 開始2,000円→1,800円/.test(it.history.split('\n')[0]), '履歴の一番上が最新');
+  it = await API.apiMarkSold('G0002', '1,900'); assert.strictEqual(it.status, '落札済'); assert.strictEqual(it.soldPrice, '1900');
+  await assert.rejects(API.apiMarkSold('G0002', 'abc'), /数字/);
+  ok('出品→未落札→再出品→落札（履歴・回数・価格）');
+
+  it = await API.apiMarkListed('G0001', true); it = await API.apiMarkListed('G0001', false);
+  assert.strictEqual(it.status, '生成済'); assert.strictEqual(it.listedAt, '', '再出品なしの取り消しは出品日を消す');
+  ok('出品の取り消し');
+
+  expectUrlInfo = false;
+  it = await API.apiUpdateInputs('G0002', { template: 'カメラ', condition: '中古', returnable: false, smartphone: true, addUrl: '' });
+  assert.strictEqual(it.template, 'カメラ'); assert.strictEqual(it.smartphone, true); assert.strictEqual(it.returnable, false);
+  ok('入力の保存');
+
+  // 作り直し（スマホ：ドライブの写真を読み直して IMEI を読む）
+  geminiCalls.length = 0;
+  it = await API.apiGenerate('G0002');
+  assert(geminiCalls.some(c => c.imgs === 2 && !c.json), 'スマホ解析でドライブの写真2枚を送る');
+  assert.strictEqual(it.title, '【未使用】テック★ポータブルモニター★PM-15★15.6インチ', '作り直しで手直し(S列)を消して新しい文');
+  assert.strictEqual(it.yahooCondition, 'やや傷や汚れあり', '自分で選んだ状態は上書きしない');
+  ok('作り直し（スマホは写真を読み直す・選んだ状態は残す）');
+
+  let photos = await API.apiGetPhotos('G0002');
+  assert.strictEqual(photos.length, 2); assert(photos[0].src.startsWith('blob:'));
+  photos = await API.apiAddPhotos('G0002', [img(3)]);
+  assert.strictEqual(photos.length, 3);
+  photos = await API.apiDeletePhoto('G0002', photos[0].id);
+  assert.strictEqual(photos.length, 2);
+  await assert.rejects(API.apiDeletePhoto('G0002', 'PARENT'), /この商品の写真ではありません/);
+  ok('写真の一覧・追加・削除（他の商品のファイルは消さない）');
+
+  // 写真フォルダが X 列になくても、フォルダ名から見つける
+  const r1 = sheets['2026'][3]; r1[23] = '';
+  files.OLD = { id: 'OLD', name: 'G0001_古い商品', mimeType: 'application/vnd.google-apps.folder', parents: ['PARENT'] };
+  it = await API.apiGetItem('G0001');
+  assert(it.folderUrl.endsWith('OLD'));
+  ok('X列が空でもフォルダ名で写真フォルダを見つける');
+
+  // エラー：Gemini が 400 を返したら原文を出し、登録は1行も増えない
+  const realFetch = global.fetch; const rows = sheets['2026'].length;
+  global.fetch = async (url, opts) => url.includes('generativelanguage') ? res(400, { error: { message: 'API key not valid' } }) : realFetch(url, opts);
+  await assert.rejects(API.apiRegisterItem({ images: [img(1)], template: '自動' }), /API key not valid/);
+  assert.strictEqual(sheets['2026'].length, rows);
+  assert(sheets['ログ'].some(r => String(r[3] || '').includes('API key not valid')), 'ログに原文');
+  global.fetch = realFetch;
+  ok('Gemini のエラーは原文つき・行は増えない・ログに残る');
+
+  // ログイン切れ（401）は LOGIN として返す
+  global.fetch = async (url, opts) => url.includes('sheets.googleapis') ? res(401, {}) : realFetch(url, opts);
+  let called = false; API.onLoginNeeded = () => { called = true; };
+  await assert.rejects(API.apiListItems(), e => e.code === 'LOGIN');
+  assert(called && !API.loggedIn());
+  global.fetch = realFetch;
+  ok('ログイン切れの知らせ');
+
+  console.log('\nすべて通りました（Google への呼び出し ' + calls.length + ' 回・Gemini ' + calls.filter(c => c.includes('generateContent')).length + ' 回）');
+})().catch(e => { console.error('NG  ' + (e.stack || e)); process.exit(1); });
