@@ -97,6 +97,39 @@
   #btnLogin { font-size:12px; font-weight:normal; border:1px solid var(--main); color:var(--main); background:#fff; border-radius:999px; padding:3px 10px; cursor:pointer; }
   #btnLogin.need { background:var(--main); color:#fff; }
   .hint { font-size:12px; color:var(--sub); margin:4px 0 0; }
+
+  /* ===== Apple 風（白・すっきり）2026-12-05 ===== */
+  :root { --main:#0066cc; --bg:#f5f5f7; --line:#e5e5ea; --text:#1d1d1f; --sub:#6e6e73; --ok:#248a3d; --warn:#d70015; }
+  body { font-size:16px; -webkit-font-smoothing:antialiased; letter-spacing:.01em; }
+  header { background:rgba(255,255,255,.8); backdrop-filter:saturate(180%) blur(20px); -webkit-backdrop-filter:saturate(180%) blur(20px); border-bottom:1px solid rgba(0,0,0,.08); }
+  header h1 { font-size:17px; font-weight:600; padding:12px 18px 6px; }
+  nav { padding:0 10px 8px; gap:4px; }
+  nav button { border:0; border-radius:10px; padding:8px; font-size:14px; color:var(--sub); }
+  nav button.on { background:#e8e8ed; color:var(--text); font-weight:600; }
+  main { padding:18px 16px 40px; }
+  .card { border:0; border-radius:18px; padding:18px; margin-bottom:14px; box-shadow:0 1px 2px rgba(0,0,0,.04); }
+  .card h2 { font-size:17px; font-weight:600; margin-bottom:12px; }
+  input[type=text], input[type=number], textarea, select { border:0; background:#f2f2f7; border-radius:12px; padding:12px; font-size:16px; }
+  input:focus, textarea:focus, select:focus { outline:2px solid var(--main); outline-offset:0; background:#fff; }
+  .chip { border:0; background:#f2f2f7; padding:8px 14px; font-size:14px; }
+  .chip.on { background:var(--text); color:#fff; }
+  .btn, button.small { border:0; border-radius:12px; background:#e8e8ed; color:var(--text); font-weight:500; cursor:pointer; }
+  .btn { padding:13px 18px; font-size:16px; }
+  .btn.main { background:var(--main); font-weight:600; border-radius:14px; }
+  .btn.main:active, .btn:active, button.small:active { opacity:.75; }
+  button.small { padding:10px 8px; font-size:13px; }
+  .item .no { color:var(--sub); font-weight:500; font-size:13px; }
+  .item .t { font-size:13px; }
+  .badge { background:#f2f2f7; color:var(--sub); font-weight:500; }
+  .b-解析済 { background:#fff4e0; color:#a05a00; } .b-生成済 { background:#e5f0ff; color:var(--main); } .b-出品済 { background:#e6f6ea; color:var(--ok); }
+  .b-未落札 { background:#fff0e5; color:#b34700; } .b-落札済 { background:#e6f6ea; color:var(--ok); } .b-エラー { background:#ffe8ea; color:var(--warn); }
+  .links a { color:var(--main); }
+  .msg { border-radius:12px; } .msg.info { background:#e5f0ff; color:#003e7a; }
+  #toast { background:rgba(29,29,31,.9); }
+  details summary { color:var(--main); }
+  .subl { display:block; font-size:12px; font-weight:400; opacity:.8; margin-top:2px; }
+  input[type=file] { font-size:13px; color:var(--sub); }
+  input[type=file]::file-selector-button { border:0; border-radius:10px; background:#e8e8ed; color:var(--text); padding:8px 12px; margin-right:10px; font-size:13px; cursor:pointer; }
 </style>
 </head>
 <body>
@@ -122,7 +155,7 @@
 
     <div class="card">
       <h2>① 写真を選ぶ</h2>
-      <button class="btn main wide" style="margin-bottom:10px" onclick="camOpen()">📷 カメラで撮る（撮り終えたら自動で保存して次の商品へ）</button>
+      <button class="btn main wide" style="margin-bottom:10px" onclick="camOpen()">📷 カメラで撮る<span class="subl">撮り終えたら自動で保存して、次の商品へ</span></button>
       <input type="file" id="photos" accept="image/*" multiple>
       <div class="thumbs" id="photoPreview"></div>
       <div class="count" id="photoCount"></div>
@@ -148,7 +181,7 @@
         <input type="text" id="addUrl" placeholder="https://">
       </details>
     </div>
-    <button class="btn main wide" id="btnRegister" onclick="enqueue()">登録する（解析と出品文作りは順番に進みます）</button>
+    <button class="btn main wide" id="btnRegister" onclick="enqueue()">登録する<span class="subl">読み取りと出品文作りは順番に進みます</span></button>
   </section>
 
   <!-- ===== 一覧 ===== -->
