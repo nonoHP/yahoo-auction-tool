@@ -1,0 +1,979 @@
+/**
+ * ヤフオク出品ツール（GitHub Pages 版）— 処理側
+ *
+ * GAS 版（Code.gs）の api* 関数を、ブラウザから Google の API を直接呼ぶ形に移したもの。
+ * - 記録：Google スプレッドシート（Sheets API）。列の並びは GAS 版と同じ（B〜AJ）
+ * - 写真：Google ドライブ（Drive API）。写真の親フォルダの下に「G0001_商品名_型式」
+ * - AI：Gemini API（キーはこのブラウザの localStorage にだけ保存。リポジトリには入れない）
+ * - ログイン：Google Identity Services（OAuth クライアントIDは設定画面で入れる）
+ *
+ * 画面（index.html）からは API.apiXxx(...) で呼ぶ。返す形は GAS 版と同じ。
+ */
+(function () {
+  'use strict';
+
+  // ============================================================
+  // 決まりごと（GAS 版と同じ）
+  // ============================================================
+  const DB_SHEET = '2026';
+  const SETTINGS_SHEET = '設定';
+  const TEMPLATE_SHEET = '説明文の型';
+  const LOG_SHEET = 'ログ';
+  const HEADER_ROW = 3;
+  const FIRST_ROW = 4;
+  const MAX_IMAGES = 10;
+
+  const COL = {
+    NO: 2, NAME: 3, MODEL: 4, MAKER: 5, YEAR: 6, PROD_URL: 7, YAHOO_URL: 8, SPEC: 9,
+    RETURN: 10, SMARTPHONE: 11, CONDITION: 12, ADD_URL: 13, IMEI: 14, TITLE: 15, DESC: 16,
+    INST_TITLE: 17, INST_DESC: 18, REF_TITLE: 19, REF_DESC: 20,
+    STATUS: 21, LISTED_AT: 22, SOLD_PRICE: 23, FOLDER_ID: 24, UPDATED: 25, NOTE: 26,
+    Y_COND: 27, CATEGORY: 28, START_PRICE: 29, BUY_PRICE: 30, DURATION: 31, SHIP_DAYS: 32, TEMPLATE: 33,
+    RELIST_COUNT: 34, RELIST_AT: 35, HISTORY: 36
+  };
+  const LAST_COL = COL.HISTORY;
+  const NEW_HEADERS = [
+    'ステータス', '出品日', '落札額', '写真フォルダID', '更新日時', 'メモ・エラー',
+    'ヤフオクの状態', 'カテゴリ（案）', '開始価格', '即決価格', '出品期間（日）', '発送までの日数', '説明文の型',
+    '再出品回数', '最終再出品日', '出品・価格の履歴'
+  ];
+  const STATUS = { ANALYZED: '解析済', GENERATED: '生成済', LISTED: '出品済', UNSOLD: '未落札', SOLD: '落札済', ERROR: 'エラー' };
+  const CONDITIONS = ['新品・未開封', '新品・開封済み', '未使用', '中古・美品', '中古', '動作未確認', 'ジャンク'];
+  const YAHOO_CONDITIONS = ['未使用', '未使用に近い', '目立った傷や汚れなし', 'やや傷や汚れあり', '傷や汚れあり', '全体的に状態が悪い'];
+
+  // 「設定」シートの初期値（シートで書きかえれば、コードを触らずに変えられる）
+  const DEFAULT_SETTINGS = [
+    ['モデル名', 'gemini-3.5-flash-lite', 'Geminiのモデル名（2026/12/4時点で安定版・終了予定なし。画質重視なら gemini-3.8-flash）'],
+    ['タイトル上限', '65', 'ヤフオクのタイトル上限（文字）'],
+    ['発送について',
+      '・送料：全国一律で送料無料です\n・おてがる配送にて発送します。発送方法の指定は不可です\n・おてがる配送のため、匿名発送となります。\n・梱包材は自宅にあるものを再利用しております。ご了承ください\n・可能な限りポスト投函のゆうパケットにて発送します。ご了承ください',
+      '説明文の「②発送について」'],
+    ['返品可の文',
+      '・商品到着後1週間以内に、商品の基本的な動作が確認できない場合（「電源が入らない」など）に限り返品を承ります\n・外観上の理由（傷、汚れ、使用感など）による返品は対象外となります。状態は必ず写真にてご確認ください\n・返品後の検品で問題を確認できなかった場合、返金致しかねますのでご了承ください。\nなお、再配送時の送料は落札者様のご負担となります\n・返品の際の配送方法は当方にて指定させていただきます。指定外の返品は対応できかねますのでご了承ください\n・返品対応のため、梱包材は残しておくようにお願いします。梱包費は負担しませんので、ご了承ください\n・返品に際し、送り状の印刷（クリックポスト等）が必要となる場合がございます。ご協力いただきますようお願いいたします\n・発送後運送会社による商品取り違えが過去発生しております。その際はお手数ですが、速やかにご連絡をお願いいたします。なお、その場合の迷惑料等は申し付けておりません。運送会社責の問題発生時はご協力をお願いいたします',
+      '説明文の「③返品に関して」（返品可のとき）'],
+    ['返品不可の文',
+      '・本商品は返品不可となります。現状渡し、ノークレーム・ノーリターンでお願いいたします。\n・状態をよくご確認の上、ご入札ください。',
+      '説明文の「③返品に関して」（返品不可のとき）'],
+    ['その他事項',
+      '・付属品は写真の限りです。写真でご確認ください。\n・傷は写真でご確認お願いします\n・設定や使用方法に関するサポートは行っておりません\n・お支払い完了後のキャンセルは承っておりません',
+      '説明文の「④その他事項」（全商品共通）'],
+    ['出品期間の初期値', '7', '新しく登録した商品の出品期間（日）'],
+    ['発送日数の選択肢', '1～2日,2～3日,3～7日', '「発送までの日数」の選択肢（カンマ区切り。ヤフオクの画面に合わせて直す）'],
+    ['発送日数の初期値', '1～2日', '新しく登録した商品の発送までの日数'],
+    ['再出品の値下げ率', '10', '再出品するときに提案する値下げ（％）。0なら値下げしない'],
+    ['売れにくい目安', '3', '再出品がこの回数以上になったら一覧で赤く表示']
+  ];
+
+  // 「説明文の型」シートの初期値：型名 / 使う商品 / 仕様に必ず書く項目 / 状態に必ず書く項目 / 追加の注意書き
+  const DEFAULT_TEMPLATES = [
+    ['一般', '下のどれにも当てはまらない商品', '', '', ''],
+    ['スマホ・タブレット', 'スマートフォン、タブレット、携帯電話',
+      'キャリア、SIMロックの有無、容量、色、発売時期',
+      'IMEI、ネットワーク利用制限、バッテリーの状態、初期化済みかどうか、画面の傷・割れ',
+      '・ネットワーク利用制限は出品時点のものです\n・SIMカードは付属しません'],
+    ['家電・PC周辺', '家電、パソコン周辺機器、充電器、ケーブル、オーディオ',
+      '型番、定格（入力・出力）、対応機種、サイズ・重さ',
+      '通電・動作確認の範囲、付属品の有無',
+      '・動作確認は記載の範囲のみです'],
+    ['カメラ', 'デジタルカメラ、レンズ、ビデオカメラ',
+      '有効画素数、レンズ、記録メディア、電池の型番',
+      '動作確認の範囲、レンズのカビ・くもり・傷、シャッター回数（分かれば）',
+      ''],
+    ['本・雑誌', '本、雑誌、漫画、写真集',
+      '書名、著者、出版社、発行年、ISBN、ページ数、判型',
+      '書き込み・線引き、ヤケ・シミ、帯の有無、版・刷',
+      '・古本のため経年によるヤケ・スレがあります'],
+    ['カード・チケット・コレクション', 'トレカ、プリペイドカード、記念品、グッズ',
+      '発行元、発行年、シリーズ・デザイン、サイズ',
+      '傷・反り・汚れ、使用済みかどうか',
+      '・コレクション目的の出品です'],
+    ['衣類・小物', '服、靴、バッグ、財布、アクセサリー',
+      'ブランド、サイズ（実寸）、素材、色',
+      '使用回数の目安、汚れ・ほつれ・におい',
+      '・平置きでの採寸のため、多少の誤差はご了承ください']
+  ];
+
+  // ============================================================
+  // このブラウザだけの設定（スプレッドシートID・フォルダID・キーなど）
+  // ============================================================
+  const CFG_KEY = 'yahooTool.cfg';
+  const TOKEN_KEY = 'yahooTool.token';
+  function cfg() { try { return JSON.parse(localStorage.getItem(CFG_KEY) || '{}'); } catch (e) { return {}; } }
+  function saveCfg(c) { localStorage.setItem(CFG_KEY, JSON.stringify(c)); _settingsCache = null; _templatesCache = null; }
+  function need(name) {
+    const v = cfg()[name];
+    if (!v) throw new Error('「設定」タブで ' + ({ sheetId: 'スプレッドシートID', folderId: '写真の親フォルダID', clientId: 'GoogleのクライアントID', geminiKey: 'Gemini APIキー' }[name] || name) + ' を入れてください');
+    return v;
+  }
+
+  // ============================================================
+  // Google ログイン（アクセストークンは1時間。切れたら「Googleにログイン」を押す）
+  // ============================================================
+  const SCOPES = 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive';
+  let token = null, tokenExp = 0, tokenClient = null, tokenClientId = '';
+  try { const t = JSON.parse(sessionStorage.getItem(TOKEN_KEY) || 'null'); if (t && t.exp > Date.now()) { token = t.token; tokenExp = t.exp; } } catch (e) {}
+
+  function loggedIn() { return !!token && Date.now() < tokenExp; }
+
+  function signIn() {
+    return new Promise((resolve, reject) => {
+      if (!window.google || !google.accounts || !google.accounts.oauth2) { reject(new Error('Googleのログイン部品を読み込めませんでした。ページを読み込み直してください')); return; }
+      const clientId = need('clientId');
+      if (!tokenClient || tokenClientId !== clientId) {
+        tokenClientId = clientId;
+        tokenClient = google.accounts.oauth2.initTokenClient({ client_id: clientId, scope: SCOPES, callback: () => {} });
+      }
+      tokenClient.callback = (r) => {
+        if (r.error) { reject(new Error('ログインできませんでした：' + r.error + (r.error_description ? '（' + r.error_description + '）' : ''))); return; }
+        if (!google.accounts.oauth2.hasGrantedAllScopes(r, ...SCOPES.split(' '))) { reject(new Error('スプレッドシートとドライブの両方を許可してください')); return; }
+        token = r.access_token; tokenExp = Date.now() + (Number(r.expires_in || 3600) - 120) * 1000;
+        sessionStorage.setItem(TOKEN_KEY, JSON.stringify({ token: token, exp: tokenExp }));
+        resolve();
+      };
+      tokenClient.error_callback = (e) => reject(new Error('ログインの画面が閉じられました（' + (e && e.type || '不明') + '）'));
+      tokenClient.requestAccessToken({ prompt: token ? '' : 'consent' });
+    });
+  }
+
+  function loginError() {
+    token = null; sessionStorage.removeItem(TOKEN_KEY);
+    if (typeof API.onLoginNeeded === 'function') API.onLoginNeeded();
+    const e = new Error('Googleのログインが切れました。上の「Googleにログイン」を押してから、もう一度してください');
+    e.code = 'LOGIN';
+    return e;
+  }
+
+  async function gfetch(url, opts) {
+    if (!loggedIn()) throw loginError();
+    opts = opts || {};
+    const headers = Object.assign({ Authorization: 'Bearer ' + token }, opts.headers || {});
+    const res = await fetch(url, Object.assign({}, opts, { headers: headers }));
+    if (res.status === 401) throw loginError();
+    if (!res.ok) {
+      const body = await res.text();
+      throw new Error(`Google ${res.status}：${apiMessage(body)}`);
+    }
+    return res;
+  }
+  async function gjson(url, opts) { return (await gfetch(url, opts)).json(); }
+
+  // ============================================================
+  // スプレッドシート
+  // ============================================================
+  function sheetsUrl(path) { return `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(need('sheetId'))}${path || ''}`; }
+  function q(sheet) { return `'${sheet.replace(/'/g, "''")}'`; }
+  function colL(n) { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
+
+  async function getValues(range) {
+    const j = await gjson(sheetsUrl(`/values/${encodeURIComponent(range)}?valueRenderOption=FORMATTED_VALUE`));
+    return j.values || [];
+  }
+  async function batchGet(ranges) {
+    const qs = ranges.map(r => 'ranges=' + encodeURIComponent(r)).join('&');
+    const j = await gjson(sheetsUrl(`/values:batchGet?${qs}&valueRenderOption=FORMATTED_VALUE`));
+    return (j.valueRanges || []).map(v => v.values || []);
+  }
+  async function putValues(range, values) {
+    await gjson(sheetsUrl(`/values/${encodeURIComponent(range)}?valueInputOption=RAW`), {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ range: range, values: values })
+    });
+  }
+  /** 1行の中のいくつかのマスに書く。cells = {列番号: 値} */
+  async function setCells(row, cells) {
+    const data = Object.keys(cells).map(c => ({ range: `${q(DB_SHEET)}!${colL(Number(c))}${row}`, values: [[cells[c]]] }));
+    if (!data.length) return;
+    await gjson(sheetsUrl('/values:batchUpdate'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ valueInputOption: 'RAW', data: data })
+    });
+  }
+  async function appendRow(sheet, values) {
+    await gjson(sheetsUrl(`/values/${encodeURIComponent(q(sheet) + '!A1')}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values: [values] })
+    });
+  }
+  async function sheetBatch(requests) {
+    if (!requests.length) return;
+    await gjson(sheetsUrl(':batchUpdate'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requests: requests }) });
+  }
+
+  /** B列（管理番号）を読む。index 0 = 4行目 */
+  async function readNoColumn() {
+    return (await getValues(`${q(DB_SHEET)}!B${FIRST_ROW}:B`)).map(r => String((r && r[0]) || ''));
+  }
+  async function findRowByNo(no) {
+    const nos = await readNoColumn();
+    const i = nos.indexOf(String(no));
+    if (i < 0) throw new Error(`管理番号 ${no} が見つかりません`);
+    return FIRST_ROW + i;
+  }
+  /** 1行を読む。r[列番号-1] で GAS 版と同じように引ける */
+  async function readRow(row) {
+    const v = await getValues(`${q(DB_SHEET)}!A${row}:${colL(LAST_COL)}${row}`);
+    const r = (v[0] || []).slice();
+    while (r.length < LAST_COL) r.push('');
+    return r;
+  }
+
+  /** 追加列・設定・説明文の型・ログを用意（あるものは触らない） */
+  async function setupSheets(force) {
+    const meta = await gjson(sheetsUrl('?fields=sheets.properties(sheetId,title,gridProperties)'));
+    const sheets = (meta.sheets || []).map(s => s.properties);
+    const db = sheets.find(s => s.title === DB_SHEET);
+    if (!db) throw new Error(`シート「${DB_SHEET}」が見つかりません。スプレッドシートIDが合っているか確かめてください`);
+    const reqs = [];
+    if (db.gridProperties.columnCount < LAST_COL) {
+      reqs.push({ appendDimension: { sheetId: db.sheetId, dimension: 'COLUMNS', length: LAST_COL - db.gridProperties.columnCount } });
+    }
+    const addSheet = (title) => { if (!sheets.some(s => s.title === title)) reqs.push({ addSheet: { properties: { title: title } } }); };
+    addSheet(SETTINGS_SHEET); addSheet(TEMPLATE_SHEET); addSheet(LOG_SHEET);
+    await sheetBatch(reqs);
+
+    // DB の追加列の見出し
+    const head = (await getValues(`${q(DB_SHEET)}!${colL(COL.STATUS)}${HEADER_ROW}:${colL(LAST_COL)}${HEADER_ROW}`))[0] || [];
+    if (force || NEW_HEADERS.some((h, i) => head[i] !== h)) {
+      await putValues(`${q(DB_SHEET)}!${colL(COL.STATUS)}${HEADER_ROW}:${colL(LAST_COL)}${HEADER_ROW}`, [NEW_HEADERS]);
+    }
+
+    // 設定：足りない項目だけ足す
+    const st = await getValues(`${q(SETTINGS_SHEET)}!A1:C`);
+    if (!st.length) await putValues(`${q(SETTINGS_SHEET)}!A1:C1`, [['項目', '値', '説明']]);
+    const have = st.slice(1).map(r => r[0]);
+    const missing = DEFAULT_SETTINGS.filter(r => have.indexOf(r[0]) < 0);
+    if (missing.length) {
+      const start = Math.max(st.length, 1) + 1;
+      await putValues(`${q(SETTINGS_SHEET)}!A${start}:C${start + missing.length - 1}`, missing);
+    }
+
+    // 説明文の型：空なら初期値を入れる
+    const tp = await getValues(`${q(TEMPLATE_SHEET)}!A1:E`);
+    if (!tp.length) {
+      await putValues(`${q(TEMPLATE_SHEET)}!A1:E${DEFAULT_TEMPLATES.length + 1}`,
+        [['型名', '使う商品（AIが種類を選ぶ手がかり）', '仕様に必ず書く項目', '状態に必ず書く項目', '追加の注意書き（④その他事項に足す）']].concat(DEFAULT_TEMPLATES));
+    }
+
+    // ログ
+    const lg = await getValues(`${q(LOG_SHEET)}!A1:D1`);
+    if (!lg.length) await putValues(`${q(LOG_SHEET)}!A1:D1`, [['日時', '管理番号', '処理', 'エラーの原文']]);
+    _settingsCache = null; _templatesCache = null;
+  }
+
+  let _settingsCache = null;
+  async function getSettings() {
+    if (_settingsCache) return _settingsCache;
+    const map = {};
+    DEFAULT_SETTINGS.forEach(r => map[r[0]] = r[1]);
+    try {
+      (await getValues(`${q(SETTINGS_SHEET)}!A2:B`)).forEach(r => { if (r[0] && r[1] !== undefined && r[1] !== '') map[r[0]] = String(r[1]); });
+    } catch (e) { if (e.code === 'LOGIN') throw e; }
+    _settingsCache = {
+      model: map['モデル名'],
+      titleMax: Number(map['タイトル上限']) || 65,
+      shipping: map['発送について'],
+      returnOk: map['返品可の文'],
+      returnNg: map['返品不可の文'],
+      other: map['その他事項'],
+      defaultDuration: map['出品期間の初期値'],
+      shipDaysOptions: String(map['発送日数の選択肢']).split(/[,、]/).map(x => x.trim()).filter(Boolean),
+      defaultShipDays: map['発送日数の初期値'],
+      discountRate: Number(map['再出品の値下げ率']) || 0,
+      hardToSell: Number(map['売れにくい目安']) || 3
+    };
+    return _settingsCache;
+  }
+
+  let _templatesCache = null;
+  async function getTemplates() {
+    if (_templatesCache) return _templatesCache;
+    let rows = [];
+    try { rows = await getValues(`${q(TEMPLATE_SHEET)}!A2:E`); } catch (e) { if (e.code === 'LOGIN') throw e; }
+    if (!rows.length) rows = DEFAULT_TEMPLATES;
+    _templatesCache = rows.filter(r => r[0]).map(r => ({
+      name: String(r[0]), target: String(r[1] || ''), specItems: String(r[2] || ''),
+      condItems: String(r[3] || ''), extraNote: String(r[4] || '')
+    }));
+    return _templatesCache;
+  }
+
+  async function logError(no, action, message) {
+    try { await appendRow(LOG_SHEET, [nowText(), no || '', action, message]); } catch (e) {}
+  }
+  async function setNote(no, note, status) {
+    const row = await findRowByNo(no);
+    const cells = { [COL.NOTE]: note, [COL.UPDATED]: nowText() };
+    if (status) cells[COL.STATUS] = status;
+    await setCells(row, cells);
+  }
+  function addHistoryText(old, text) {
+    const line = todayText() + ' ' + text;
+    old = String(old || '');
+    return old ? line + '\n' + old : line;
+  }
+
+  // ============================================================
+  // ドライブ（写真）
+  // ============================================================
+  const DRIVE = 'https://www.googleapis.com/drive/v3/files';
+
+  async function driveList(qStr, fields) {
+    const url = `${DRIVE}?q=${encodeURIComponent(qStr)}&fields=${encodeURIComponent('files(' + (fields || 'id,name,mimeType,parents') + ')')}&orderBy=name&pageSize=200&supportsAllDrives=true&includeItemsFromAllDrives=true`;
+    return (await gjson(url)).files || [];
+  }
+  async function createFolder(name, parentId) {
+    const j = await gjson(`${DRIVE}?fields=id&supportsAllDrives=true`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name, mimeType: 'application/vnd.google-apps.folder', parents: [parentId] })
+    });
+    return j.id;
+  }
+  async function uploadFile(folderId, name, blob) {
+    const boundary = 'yahoo' + Math.random().toString(36).slice(2);
+    const meta = { name: name, parents: [folderId] };
+    const body = new Blob([
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n`,
+      `--${boundary}\r\nContent-Type: ${blob.type || 'image/jpeg'}\r\n\r\n`, blob, `\r\n--${boundary}--`
+    ]);
+    await gjson(`https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id&supportsAllDrives=true`, {
+      method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${boundary}` }, body: body
+    });
+  }
+  async function fileBlob(id) { return (await gfetch(`${DRIVE}/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`)).blob(); }
+
+  async function findFolderIdByNo(no) {
+    try {
+      const files = await driveList(`'${need('folderId')}' in parents and mimeType='application/vnd.google-apps.folder' and name contains '${no}_' and trashed=false`, 'id,name');
+      const f = files.find(x => x.name.startsWith(no + '_'));
+      return f ? f.id : '';
+    } catch (e) { if (e.code === 'LOGIN') throw e; return ''; }
+  }
+  async function getFolderIdForNo(no, r) {
+    if (!r) r = await readRow(await findRowByNo(no));
+    return String(r[COL.FOLDER_ID - 1] || '') || await findFolderIdByNo(no);
+  }
+  async function sortedImageFiles(folderId) {
+    const files = await driveList(`'${folderId}' in parents and mimeType contains 'image/' and trashed=false`, 'id,name,mimeType,parents');
+    files.sort((a, b) => a.name.localeCompare(b.name));
+    return files;
+  }
+  async function getImagesFromFolder(folderId, max) {
+    const files = (await sortedImageFiles(folderId)).slice(0, max || MAX_IMAGES);
+    const out = [];
+    for (const f of files) out.push(await blobToImage(await fileBlob(f.id), f.name));
+    return out;
+  }
+
+  // ============================================================
+  // Gemini
+  // ============================================================
+  function imageParts(prompt, images) {
+    const parts = [{ text: prompt }];
+    for (const im of images.slice(0, MAX_IMAGES)) parts.push({ inlineData: { mimeType: im.mime || 'image/jpeg', data: im.data } });
+    return parts;
+  }
+
+  /** Gemini を呼ぶ。混雑（429/5xx）は少し待って最大3回。エラーは原文つきで投げる */
+  async function callGemini(parts, asJson, extra) {
+    const key = need('geminiKey');
+    const model = (await getSettings()).model;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const payload = Object.assign({ contents: [{ role: 'user', parts: parts }] }, extra || {});
+    if (asJson) payload.generationConfig = { responseMimeType: 'application/json' };
+    let lastErr = '';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let res;
+      try {
+        res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(payload) });
+      } catch (e) {
+        lastErr = 'Gemini に接続できません：' + e.message;
+        await sleep(3000 * (attempt + 1));
+        continue;
+      }
+      const body = await res.text();
+      if (res.status === 429 || res.status >= 500) {
+        lastErr = `Gemini ${res.status}: ${apiMessage(body)}`;
+        await sleep(5000 * (attempt + 1));
+        continue;
+      }
+      if (res.status !== 200) throw new Error(`Gemini ${res.status}: ${apiMessage(body)}`);
+      const data = JSON.parse(body);
+      const cand = data.candidates && data.candidates[0];
+      const text = cand && cand.content && cand.content.parts ? cand.content.parts.map(p => p.text || '').join('') : '';
+      if (!text) {
+        const why = (cand && cand.finishReason) || (data.promptFeedback && data.promptFeedback.blockReason) || '理由不明';
+        throw new Error(`Geminiの返事が空でした（${why}）`);
+      }
+      return asJson ? parseJsonLoose(text) : text.trim();
+    }
+    throw new Error(lastErr + '（3回試して失敗）');
+  }
+
+  function apiMessage(body) {
+    try { const j = JSON.parse(body); if (j.error && j.error.message) return j.error.message; } catch (e) {}
+    return String(body).substring(0, 300);
+  }
+  function parseJsonLoose(text) {
+    const t = text.replace(/```json/g, '').replace(/```/g, '').trim();
+    try { return JSON.parse(t); } catch (e) {}
+    const a = t.indexOf('{'), b = t.lastIndexOf('}');
+    if (a >= 0 && b > a) return JSON.parse(t.substring(a, b + 1));
+    throw new Error('AIの返事をJSONとして読めませんでした：' + t.substring(0, 200));
+  }
+
+  /** 写真から商品名・型式・メーカー・年式・種類と仕様を読む */
+  async function analyzeImages(images) {
+    const templates = await getTemplates();
+    const typeList = templates.map(t => `「${t.name}」（${t.target}）`).join('、');
+    const infoPrompt = '画像から「商品名」「型式」「メーカー」「年式」を特定してください。分からない項目は「不明」。\n' +
+      `また、商品の種類を次から1つ選んでください：${typeList}\n` +
+      'JSONのみで出力: {"productName": "...", "model": "...", "manufacturer": "...", "year": "...", "type": "種類の名前"}';
+    const info = await callGemini(imageParts(infoPrompt, images), true);
+    if (!info || !info.productName) throw new Error('商品名を読み取れませんでした');
+
+    const tpl = templates.filter(t => t.name === info.type)[0];
+    const key = isValidModel(info.model) ? info.model : `${info.manufacturer || ''} ${info.productName}`.trim();
+    const specPrompt = `「${key}」の仕様をWeb知識と画像から詳細にリストアップしてください。
+${tpl && tpl.specItems ? `次の項目は分かる範囲で必ず含めてください：${tpl.specItems}\n` : ''}出力は「・項目：値」の箇条書きのみ。挨拶・前置き・結びの言葉は一切禁止です。`;
+    let spec;
+    try { spec = await callGemini(imageParts(specPrompt, images), false); }
+    catch (e) { spec = 'スペック取得失敗：' + e.message; }
+    return { info: info, spec: spec };
+  }
+
+  /** 追加URLの中身（ブラウザからは他のサイトを読めないので、Gemini の URL 読み込みに任せる） */
+  async function readUrlSpec(url) {
+    try {
+      return await callGemini([{ text: `次のURLのページを読み、商品の仕様・特徴を「・項目：値」の箇条書きで抜き出してください。前置きは禁止。\n${url}` }], false, { tools: [{ url_context: {} }] });
+    } catch (e) {
+      return `(URL読み込み失敗：${e.message})`;
+    }
+  }
+
+  /** 1件の出品文を作って書き込む（ヤフオクの状態・カテゴリ案も）。images があれば写真の読み直しを省く */
+  async function generateForNo(no, images) {
+    const row = await findRowByNo(no);
+    const r = await readRow(row);
+    const s = await getSettings();
+    const productName = r[COL.NAME - 1];
+    const model = r[COL.MODEL - 1];
+    const maker = r[COL.MAKER - 1];
+    const isReturnable = isTrue(r[COL.RETURN - 1]);
+    const isSmartphone = isTrue(r[COL.SMARTPHONE - 1]);
+    const manualCondition = r[COL.CONDITION - 1];
+    const additionalUrl = String(r[COL.ADD_URL - 1] || '');
+    const specInfo = r[COL.SPEC - 1];
+    const templates = await getTemplates();
+    const tpl = templates.filter(t => t.name === r[COL.TEMPLATE - 1])[0] || templates[0] || {};
+
+    let additionalSpec = '';
+    if (additionalUrl.startsWith('http')) additionalSpec = (await readUrlSpec(additionalUrl)).substring(0, 5000);
+
+    let smartphoneDetails = '';
+    if (isSmartphone) {
+      try {
+        let imgs = images;
+        if (!imgs || !imgs.length) {
+          const folderId = await getFolderIdForNo(no, r);
+          if (!folderId) throw new Error('写真フォルダが見つかりません');
+          imgs = await getImagesFromFolder(folderId);
+        }
+        smartphoneDetails = await callGemini(imageParts('画像からIMEI、利用制限、容量、バッテリー状態を読み取ってください。箇条書きで。', imgs), false);
+      } catch (e) {
+        if (e.code === 'LOGIN') throw e;
+        smartphoneDetails = `(スマホ解析失敗: ${e.message})`;
+      }
+    }
+
+    const otherText = [s.other, tpl.extraNote].filter(Boolean).join('\n');
+    const prompt = `
+あなたはヤフオク出品のプロです。以下の情報を元に、タイトルと商品説明文を作成してください。
+
+# 基本情報
+- 管理番号: ${no}
+- 商品名: ${productName} (型式: ${model}, メーカー: ${maker})
+- 商品の種類（説明文の型）: ${tpl.name || '一般'}
+- 手入力状態・情報: ${manualCondition}
+- 既存仕様: ${specInfo}
+- 追加URLからの情報: ${additionalSpec} (※重要: この情報を仕様説明に十分に反映してください)
+- スマホ解析情報: ${smartphoneDetails}
+- 返品設定: ${isReturnable ? '返品可' : '返品不可'}
+
+# 生成ルール
+1. **IMEI抽出**: スマホ解析情報にIMEIがあれば、数字のみを抽出して出力してください（複数あれば改行区切り）。なければ空欄。
+
+2. **タイトル**:
+ - 構成例: 【状態】メーカー★商品名★型式★主要スペック★特徴
+ - 必ず記号「★」で各単語を繋げてください。スペースは使わないでください。
+ - **状態表示**: 「手入力状態・情報」に基づき、ポジティブな要素（未使用、美品など）はタイトルの**先頭**に【未使用】のように記載。ネガティブな要素（ジャンク、不備ありなど）は**末尾**に記載。
+ - 全角30〜60文字程度。記号・半角も1文字と数えて、絶対に${s.titleMax}文字を超えないこと。改行は入れないこと。
+ - 検索結果には先頭32文字ほどしか表示されないので、大事な語（メーカー・商品名・型式）を前に置くこと。
+
+3. **商品説明文**:
+ - 以下のテンプレート構成を厳守してください。主観的な表現は避け、客観的な事実を中心に記述してください。
+${tpl.specItems ? ` - 「◆仕様」には次の項目を分かる範囲で必ず入れる：${tpl.specItems}\n` : ''}${tpl.condItems ? ` - 「◆商品状態」には次の項目に触れる。手入力情報に書かれていない項目は「未確認」と書き、推測で書かない：${tpl.condItems}\n` : ''}
+【構成テンプレート】
+【本商品について】
+(手入力情報を元に、商品の状態を簡潔に記述。主観は排し、事実のみを記載。例：状態確認で開封はしましたが、未使用です。)
+
+①商品説明
+◆商品情報
+・商品名：${productName}
+・型式：${model}
+・メーカー：${maker}
+
+◆仕様
+(既存仕様情報、追加URL情報から詳細スペックを箇条書きで記載)
+
+◆商品状態
+(手入力情報の状態詳細を記載)
+
+②発送について
+${s.shipping}
+
+③返品に関して
+${isReturnable ? s.returnOk : s.returnNg}
+
+④その他事項
+${otherText}
+
+⑤管理番号
+${no}
+
+4. **ヤフオクの商品の状態**: 手入力状態・情報から、次の6つのうち最も合うものを1つ選ぶ：${YAHOO_CONDITIONS.join('、')}
+
+5. **カテゴリ**: ヤフオクで出品するのに合うカテゴリを「大分類 > 中分類 > 小分類」の形で1つ提案する。
+
+# 出力形式 (JSONのみ)
+{"imei": "抽出したIMEI", "title": "作成したタイトル", "description": "作成した商品説明文", "yahooCondition": "6つのうち1つ", "category": "大分類 > 中分類 > 小分類"}
+`;
+    const result = await callGemini([{ text: prompt }], true);
+    if (!result.title || !result.description) throw new Error('タイトルか説明文が空でした');
+
+    const cells = {
+      [COL.IMEI]: String(result.imei || ''),
+      [COL.TITLE]: String(result.title).replace(/\s*\n\s*/g, '').trim(),
+      [COL.DESC]: String(result.description),
+      [COL.UPDATED]: nowText()
+    };
+    // ヤフオクの状態・カテゴリは、空のときだけAIの案を入れる（自分で選んだものは上書きしない）
+    if (!r[COL.Y_COND - 1] && YAHOO_CONDITIONS.indexOf(result.yahooCondition) >= 0) cells[COL.Y_COND] = result.yahooCondition;
+    if (!r[COL.CATEGORY - 1] && result.category) cells[COL.CATEGORY] = String(result.category);
+    const status = r[COL.STATUS - 1];
+    if (!status || status === STATUS.ANALYZED || status === STATUS.ERROR) cells[COL.STATUS] = STATUS.GENERATED;
+    if (status === STATUS.ERROR) cells[COL.NOTE] = '';
+    await setCells(row, cells);
+  }
+
+  async function refineCore(currentTitle, currentDesc, titleInst, descInst) {
+    const s = await getSettings();
+    const prompt = `
+あなたはヤフオク出品のプロです。以下のタイトルと商品説明文に対し、修正指示が入りました。
+指示に従って修正版を作成してください。指示がない項目は元のままで構いません。
+タイトルは記号・半角も1文字と数えて、絶対に${s.titleMax}文字を超えないこと。改行は入れないこと。
+
+# 元の情報
+- 現在のタイトル: ${currentTitle}
+- 現在の説明文: ${currentDesc}
+
+# 修正指示
+- タイトルへの指示: ${titleInst || 'なし'}
+- 説明文への指示: ${descInst || 'なし'}
+
+# 出力形式 (JSONのみ)
+{"title": "修正後のタイトル", "description": "修正後の商品説明文"}
+`;
+    const result = await callGemini([{ text: prompt }], true);
+    if (!result.title || !result.description) throw new Error('修正結果が空でした');
+    result.title = String(result.title).replace(/\s*\n\s*/g, '').trim();
+    return result;
+  }
+
+  // ============================================================
+  // 画面から呼ぶ関数（GAS 版の api* と同じ形を返す）
+  // ============================================================
+  async function apiInit() {
+    const c = cfg();
+    const ready = !!(c.sheetId && c.folderId && c.clientId);
+    if (!ready || !loggedIn()) {
+      return { ready: ready, loggedIn: loggedIn(), hasKey: !!c.geminiKey, conditions: CONDITIONS, yahooConditions: YAHOO_CONDITIONS,
+        shipDaysOptions: [], templates: DEFAULT_TEMPLATES.map(t => t[0]), titleMax: 65, discountRate: 10, hardToSell: 3, items: [] };
+    }
+    await setupSheets(false);
+    const s = await getSettings();
+    return {
+      ready: true, loggedIn: true, hasKey: !!c.geminiKey,
+      conditions: CONDITIONS, yahooConditions: YAHOO_CONDITIONS, shipDaysOptions: s.shipDaysOptions,
+      templates: (await getTemplates()).map(t => t.name), titleMax: s.titleMax, discountRate: s.discountRate,
+      hardToSell: s.hardToSell, items: await apiListItems()
+    };
+  }
+
+  /** 一覧（新しい順） */
+  async function apiListItems() {
+    // 一覧に要る列だけ読む（B〜D・O・S・U〜W・AC・AH〜AI）
+    const [bd, o, sCol, uw, ac, ahai] = await batchGet([
+      `${q(DB_SHEET)}!B${FIRST_ROW}:D`, `${q(DB_SHEET)}!O${FIRST_ROW}:O`, `${q(DB_SHEET)}!S${FIRST_ROW}:S`,
+      `${q(DB_SHEET)}!U${FIRST_ROW}:W`, `${q(DB_SHEET)}!AC${FIRST_ROW}:AC`, `${q(DB_SHEET)}!AH${FIRST_ROW}:AI`
+    ]);
+    const items = [];
+    for (let i = 0; i < bd.length; i++) {
+      const no = String((bd[i] || [])[0] || '');
+      if (!no) continue;
+      const genTitle = String((o[i] || [])[0] || '');
+      const title = String((sCol[i] || [])[0] || genTitle).trim();
+      const u = uw[i] || [], h = ahai[i] || [];
+      items.push({
+        no: no,
+        name: String(bd[i][1] || ''),
+        model: String(bd[i][2] || ''),
+        status: u[0] ? String(u[0]) : (genTitle ? STATUS.GENERATED : STATUS.ANALYZED),
+        title: title,
+        len: [...title].length,
+        startPrice: numOrEmpty(toNum((ac[i] || [])[0])),
+        soldPrice: numOrEmpty(toNum(u[2])),
+        relistCount: Number(toNum(h[0])) || 0,
+        relistAt: String(h[1] || ''),
+        listedAt: String(u[1] || '')
+      });
+    }
+    return items.reverse();
+  }
+
+  /** 1件の詳細 */
+  async function apiGetItem(no) {
+    const r = await readRow(await findRowByNo(no));
+    const folderId = String(r[COL.FOLDER_ID - 1] || '') || await findFolderIdByNo(no);
+    return {
+      no: String(r[COL.NO - 1]),
+      name: String(r[COL.NAME - 1] || ''),
+      model: String(r[COL.MODEL - 1] || ''),
+      maker: String(r[COL.MAKER - 1] || ''),
+      year: String(r[COL.YEAR - 1] || ''),
+      prodUrl: String(r[COL.PROD_URL - 1] || ''),
+      yahooUrl: String(r[COL.YAHOO_URL - 1] || ''),
+      spec: String(r[COL.SPEC - 1] || ''),
+      returnable: isTrue(r[COL.RETURN - 1]),
+      smartphone: isTrue(r[COL.SMARTPHONE - 1]),
+      condition: String(r[COL.CONDITION - 1] || ''),
+      addUrl: String(r[COL.ADD_URL - 1] || ''),
+      imei: String(r[COL.IMEI - 1] || ''),
+      title: finalTitle(r),
+      desc: finalDesc(r),
+      hasGenerated: !!r[COL.TITLE - 1],
+      status: deriveStatus(r),
+      listedAt: String(r[COL.LISTED_AT - 1] || ''),
+      soldPrice: numOrEmpty(toNum(r[COL.SOLD_PRICE - 1])),
+      note: String(r[COL.NOTE - 1] || ''),
+      folderUrl: folderId ? `https://drive.google.com/drive/folders/${folderId}` : '',
+      yahooCondition: String(r[COL.Y_COND - 1] || ''),
+      category: String(r[COL.CATEGORY - 1] || ''),
+      startPrice: numOrEmpty(toNum(r[COL.START_PRICE - 1])),
+      buyPrice: numOrEmpty(toNum(r[COL.BUY_PRICE - 1])),
+      duration: numOrEmpty(toNum(r[COL.DURATION - 1])),
+      shipDays: String(r[COL.SHIP_DAYS - 1] || ''),
+      template: String(r[COL.TEMPLATE - 1] || ''),
+      relistCount: Number(toNum(r[COL.RELIST_COUNT - 1])) || 0,
+      relistAt: String(r[COL.RELIST_AT - 1] || ''),
+      history: String(r[COL.HISTORY - 1] || '')
+    };
+  }
+
+  /**
+   * 新規登録：写真 → 解析 → フォルダ作成・保存 → 台帳に1行 → 出品文まで作る
+   * payload = {images:[{name,mime,data}], condition, memo, returnable, smartphone, addUrl, template, startPrice, buyPrice}
+   */
+  async function apiRegisterItem(payload) {
+    if (!payload.images || !payload.images.length) throw new Error('写真がありません');
+    need('geminiKey');
+    let analyzed;
+    try {
+      analyzed = await analyzeImages(payload.images.slice(0, MAX_IMAGES));
+    } catch (e) {
+      if (e.code === 'LOGIN') throw e;
+      await logError('', '新規登録・解析', e.message);
+      throw new Error('AIの解析に失敗しました：' + e.message + '（写真はまだ保存していません。「もう一度」で入れ直せます）');
+    }
+
+    const templateNames = (await getTemplates()).map(t => t.name);
+    let template = payload.template && payload.template !== '自動' ? payload.template : analyzed.info.type;
+    if (templateNames.indexOf(template) < 0) template = templateNames[0] || '';
+    const smartphone = !!payload.smartphone || template === 'スマホ・タブレット';
+    const condition = [payload.condition, payload.memo].filter(Boolean).join('\n');
+    const s = await getSettings();
+
+    // 番号を決める（一番大きい G 番号＋1）と、書く行（B列の最初の空き）
+    const nos = await readNoColumn();
+    let max = 0;
+    nos.forEach(v => { if (/^G\d+$/.test(v)) max = Math.max(max, parseInt(v.substring(1), 10)); });
+    const no = `G${String(max + 1).padStart(4, '0')}`;
+    let idx = nos.findIndex(v => !v);
+    if (idx < 0) idx = nos.length;
+    const row = FIRST_ROW + idx;
+
+    // 写真をドライブへ
+    const folderId = await createFolder(folderName(no, analyzed.info), need('folderId'));
+    for (let i = 0; i < payload.images.length; i++) {
+      const im = payload.images[i];
+      await uploadFile(folderId, im.name || `photo_${String(i + 1).padStart(2, '0')}.jpg`, base64ToBlob(im.data, im.mime));
+    }
+
+    // 台帳に1行（A列は触らない）
+    const info = analyzed.info;
+    const searchWord = isValidModel(info.model) ? info.model : `${info.manufacturer || ''} ${info.productName || ''}`.trim();
+    const qw = encodeURIComponent(searchWord);
+    const rowData = new Array(LAST_COL).fill('');
+    rowData[COL.NO - 1] = no;
+    rowData[COL.NAME - 1] = info.productName || '';
+    rowData[COL.MODEL - 1] = info.model || '';
+    rowData[COL.MAKER - 1] = info.manufacturer || '';
+    rowData[COL.YEAR - 1] = info.year || '';
+    rowData[COL.PROD_URL - 1] = `https://www.google.com/search?q=${qw}`;
+    rowData[COL.YAHOO_URL - 1] = `https://auctions.yahoo.co.jp/closedsearch/closedsearch?p=${qw}`;
+    rowData[COL.SPEC - 1] = analyzed.spec;
+    rowData[COL.RETURN - 1] = !!payload.returnable;
+    rowData[COL.SMARTPHONE - 1] = smartphone;
+    rowData[COL.CONDITION - 1] = condition;
+    rowData[COL.ADD_URL - 1] = payload.addUrl || '';
+    rowData[COL.STATUS - 1] = STATUS.ANALYZED;
+    rowData[COL.FOLDER_ID - 1] = folderId;
+    rowData[COL.UPDATED - 1] = nowText();
+    rowData[COL.START_PRICE - 1] = toNum(payload.startPrice);
+    rowData[COL.BUY_PRICE - 1] = toNum(payload.buyPrice);
+    rowData[COL.DURATION - 1] = toNum(s.defaultDuration);
+    rowData[COL.SHIP_DAYS - 1] = s.defaultShipDays;
+    rowData[COL.TEMPLATE - 1] = template;
+    rowData[COL.RELIST_COUNT - 1] = 0;
+    await putValues(`${q(DB_SHEET)}!B${row}:${colL(LAST_COL)}${row}`, [rowData.slice(1)]);
+
+    // 続けて出品文を作る（失敗しても登録は残る）
+    try {
+      await generateForNo(no, payload.images.slice(0, MAX_IMAGES));
+    } catch (e) {
+      if (e.code === 'LOGIN') throw e;
+      await logError(no, '出品文作成', e.message);
+      await setNote(no, '出品文作成エラー：' + e.message, STATUS.ERROR);
+    }
+    return apiGetItem(no);
+  }
+
+  /** 手入力情報を保存（状態・返品可・スマホ・追加URL・型） */
+  async function apiUpdateInputs(no, inputs) {
+    const row = await findRowByNo(no);
+    const cells = {
+      [COL.RETURN]: !!inputs.returnable, [COL.SMARTPHONE]: !!inputs.smartphone,
+      [COL.CONDITION]: inputs.condition || '', [COL.ADD_URL]: inputs.addUrl || '', [COL.UPDATED]: nowText()
+    };
+    if (inputs.template !== undefined) cells[COL.TEMPLATE] = inputs.template;
+    await setCells(row, cells);
+    return apiGetItem(no);
+  }
+
+  /** 出品の項目を保存（ヤフオクの状態・カテゴリ・価格・期間・発送日数） */
+  async function apiUpdateListing(no, f) {
+    const row = await findRowByNo(no);
+    await setCells(row, {
+      [COL.Y_COND]: f.yahooCondition || '', [COL.CATEGORY]: f.category || '', [COL.START_PRICE]: toNum(f.startPrice),
+      [COL.BUY_PRICE]: toNum(f.buyPrice), [COL.DURATION]: toNum(f.duration), [COL.SHIP_DAYS]: f.shipDays || '', [COL.UPDATED]: nowText()
+    });
+    return apiGetItem(no);
+  }
+
+  /** 出品文を作る／作り直す（作り直すときは最終版をリセット） */
+  async function apiGenerate(no) {
+    need('geminiKey');
+    const row = await findRowByNo(no);
+    await setCells(row, { [COL.INST_TITLE]: '', [COL.INST_DESC]: '', [COL.REF_TITLE]: '', [COL.REF_DESC]: '' });
+    try {
+      await generateForNo(no);
+    } catch (e) {
+      if (e.code === 'LOGIN') throw e;
+      await logError(no, '出品文作成', e.message);
+      throw e;
+    }
+    return apiGetItem(no);
+  }
+
+  /** AIで直す（今の最終版に指示を足して直す。何度でも可） */
+  async function apiRefine(no, titleInst, descInst) {
+    if (!titleInst && !descInst) throw new Error('直す指示を入れてください');
+    const row = await findRowByNo(no);
+    const r = await readRow(row);
+    const result = await refineCore(finalTitle(r), finalDesc(r), titleInst, descInst);
+    await setCells(row, {
+      [COL.INST_TITLE]: titleInst || '', [COL.INST_DESC]: descInst || '',
+      [COL.REF_TITLE]: result.title, [COL.REF_DESC]: result.description, [COL.UPDATED]: nowText()
+    });
+    return apiGetItem(no);
+  }
+
+  /** 画面で手直しした最終版を保存 */
+  async function apiSaveFinal(no, title, desc) {
+    const row = await findRowByNo(no);
+    await setCells(row, { [COL.REF_TITLE]: title, [COL.REF_DESC]: desc, [COL.UPDATED]: nowText() });
+    return apiGetItem(no);
+  }
+
+  /** 出品した（flag=false で取り消し） */
+  async function apiMarkListed(no, flag) {
+    const row = await findRowByNo(no);
+    const r = await readRow(row);
+    const cells = { [COL.UPDATED]: nowText() };
+    if (flag) {
+      const price = toNum(r[COL.START_PRICE - 1]);
+      cells[COL.STATUS] = STATUS.LISTED;
+      if (!r[COL.LISTED_AT - 1]) cells[COL.LISTED_AT] = todayText();
+      cells[COL.HISTORY] = addHistoryText(r[COL.HISTORY - 1], '出品' + (price !== '' ? ` 開始${yen(price)}` : ''));
+    } else {
+      cells[COL.STATUS] = r[COL.TITLE - 1] ? STATUS.GENERATED : STATUS.ANALYZED;
+      if (!Number(toNum(r[COL.RELIST_COUNT - 1]))) cells[COL.LISTED_AT] = '';
+      cells[COL.HISTORY] = addHistoryText(r[COL.HISTORY - 1], '出品を取り消し');
+    }
+    await setCells(row, cells);
+    return apiGetItem(no);
+  }
+
+  /** 落札されずに終わった */
+  async function apiMarkUnsold(no) {
+    const row = await findRowByNo(no);
+    const r = await readRow(row);
+    await setCells(row, { [COL.STATUS]: STATUS.UNSOLD, [COL.HISTORY]: addHistoryText(r[COL.HISTORY - 1], '未落札で終了'), [COL.UPDATED]: nowText() });
+    return apiGetItem(no);
+  }
+
+  /** 再出品した（新しい開始価格・即決価格は空なら据え置き） */
+  async function apiRelist(no, newStartPrice, newBuyPrice) {
+    const row = await findRowByNo(no);
+    const r = await readRow(row);
+    const oldStart = toNum(r[COL.START_PRICE - 1]);
+    const count = (Number(toNum(r[COL.RELIST_COUNT - 1])) || 0) + 1;
+    const ns = toNum(newStartPrice), nb = toNum(newBuyPrice);
+    const cells = { [COL.RELIST_COUNT]: count, [COL.RELIST_AT]: todayText(), [COL.STATUS]: STATUS.LISTED, [COL.UPDATED]: nowText() };
+    if (ns !== '') cells[COL.START_PRICE] = ns;
+    if (nb !== '') cells[COL.BUY_PRICE] = nb;
+    let msg = `再出品${count}回目`;
+    if (ns !== '' && oldStart !== '' && Number(oldStart) !== ns) msg += ` 開始${yen(oldStart)}→${yen(ns)}`;
+    else if (ns !== '') msg += ` 開始${yen(ns)}`;
+    if (nb !== '') msg += ` 即決${yen(nb)}`;
+    cells[COL.HISTORY] = addHistoryText(r[COL.HISTORY - 1], msg);
+    await setCells(row, cells);
+    return apiGetItem(no);
+  }
+
+  /** 落札額を記録 */
+  async function apiMarkSold(no, price) {
+    const n = toNum(price);
+    if (!n) throw new Error('落札額を数字で入れてください');
+    const row = await findRowByNo(no);
+    const r = await readRow(row);
+    await setCells(row, { [COL.STATUS]: STATUS.SOLD, [COL.SOLD_PRICE]: n, [COL.HISTORY]: addHistoryText(r[COL.HISTORY - 1], `落札 ${yen(n)}`), [COL.UPDATED]: nowText() });
+    return apiGetItem(no);
+  }
+
+  // ---------- 写真 ----------
+  const photoUrls = [];
+  /** 写真の一覧（最大20枚。画面に出すため、このブラウザに読み込む） */
+  async function apiGetPhotos(no) {
+    const folderId = await getFolderIdForNo(no);
+    if (!folderId) return [];
+    const files = (await sortedImageFiles(folderId)).slice(0, 20);
+    while (photoUrls.length) URL.revokeObjectURL(photoUrls.pop());
+    const out = [];
+    for (const f of files) {
+      let src = '';
+      try { src = URL.createObjectURL(await fileBlob(f.id)); photoUrls.push(src); } catch (e) { if (e.code === 'LOGIN') throw e; }
+      out.push({ id: f.id, name: f.name, src: src });
+    }
+    return out;
+  }
+
+  /** 写真を足す */
+  async function apiAddPhotos(no, images) {
+    if (!images || !images.length) throw new Error('写真がありません');
+    const row = await findRowByNo(no);
+    const r = await readRow(row);
+    let folderId = await getFolderIdForNo(no, r);
+    if (!folderId) {
+      folderId = await createFolder(`${no}_${String(r[COL.NAME - 1] || '').replace(/[\\/]/g, '_')}`, need('folderId'));
+    }
+    const stamp = stampText();
+    for (let i = 0; i < images.length; i++) {
+      const im = images[i];
+      await uploadFile(folderId, `add_${stamp}_${i + 1}_${im.name || 'photo.jpg'}`, base64ToBlob(im.data, im.mime));
+    }
+    await setCells(row, { [COL.FOLDER_ID]: folderId, [COL.UPDATED]: nowText() });
+    return apiGetPhotos(no);
+  }
+
+  /** 写真を消す（ドライブのゴミ箱へ。30日以内なら戻せる） */
+  async function apiDeletePhoto(no, fileId) {
+    const folderId = await getFolderIdForNo(no);
+    if (!folderId) throw new Error('写真フォルダが見つかりません');
+    const f = await gjson(`${DRIVE}/${encodeURIComponent(fileId)}?fields=parents&supportsAllDrives=true`);
+    if (!(f.parents || []).includes(folderId)) throw new Error('この商品の写真ではありません');
+    await gjson(`${DRIVE}/${encodeURIComponent(fileId)}?supportsAllDrives=true`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true })
+    });
+    return apiGetPhotos(no);
+  }
+
+  /** 写真をまとめてZIPにする（{name, data(base64)} を返す） */
+  async function apiDownloadPhotosZip(no) {
+    if (!window.JSZip) throw new Error('ZIPの部品を読み込めませんでした。ページを読み込み直してください');
+    const folderId = await getFolderIdForNo(no);
+    if (!folderId) throw new Error('写真フォルダが見つかりません');
+    const files = await sortedImageFiles(folderId);
+    if (!files.length) throw new Error('写真がありません');
+    const zip = new JSZip();
+    for (let i = 0; i < files.length; i++) {
+      zip.file(`${no}_${String(i + 1).padStart(2, '0')}_${files[i].name}`, await fileBlob(files[i].id));
+    }
+    return { name: `${no}_写真.zip`, data: await zip.generateAsync({ type: 'base64' }) };
+  }
+
+  // ============================================================
+  // 小さな道具
+  // ============================================================
+  function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function todayText() { const d = new Date(); return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`; }
+  function nowText() { const d = new Date(); return `${todayText()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+  function stampText() { const d = new Date(); return `${String(d.getFullYear()).slice(2)}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`; }
+  function isTrue(v) { return v === true || String(v).toUpperCase() === 'TRUE'; }
+  function finalTitle(r) { return String(r[COL.REF_TITLE - 1] || r[COL.TITLE - 1] || '').trim(); }
+  function finalDesc(r) { return String(r[COL.REF_DESC - 1] || r[COL.DESC - 1] || ''); }
+  function deriveStatus(r) { const s = r[COL.STATUS - 1]; if (s) return String(s); return r[COL.TITLE - 1] ? STATUS.GENERATED : STATUS.ANALYZED; }
+  function isValidModel(model) { return !!model && model !== '不明' && model !== 'null'; }
+  function folderName(no, info) {
+    const name = String(info.productName || '').replace(/[\\/]/g, '_');
+    return isValidModel(info.model) ? `${no}_${name}_${String(info.model).replace(/[\\/]/g, '_')}` : `${no}_${name}`;
+  }
+  function toNum(v) {
+    if (v === null || v === undefined) return '';
+    const s = String(v).replace(/[,円\s]/g, '');
+    if (s === '') return '';
+    const n = Number(s);
+    return isNaN(n) ? '' : n;
+  }
+  function numOrEmpty(v) { return v === '' || v === null || v === undefined ? '' : String(v); }
+  function yen(v) { return Number(v).toLocaleString('ja-JP') + '円'; }
+  function base64ToBlob(b64, mime) {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: mime || 'image/jpeg' });
+  }
+  function blobToImage(blob, name) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve({ name: name, mime: blob.type || 'image/jpeg', data: String(fr.result).split(',')[1] });
+      fr.onerror = () => reject(new Error('写真を読めません：' + name));
+      fr.readAsDataURL(blob);
+    });
+  }
+
+  const API = {
+    cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, setupSheets: setupSheets, onLoginNeeded: null,
+    apiInit, apiListItems, apiGetItem, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
+    apiMarkListed, apiMarkUnsold, apiRelist, apiMarkSold, apiGetPhotos, apiAddPhotos, apiDeletePhoto, apiDownloadPhotosZip,
+    _test: { colL, toNum, yen, folderName, parseJsonLoose, addHistoryText, isTrue }
+  };
+  window.API = API;
+})();
