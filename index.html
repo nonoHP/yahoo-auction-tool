@@ -71,6 +71,24 @@
   #toast.show { opacity:.92; }
   .overlay { position:fixed; inset:0; background:rgba(255,255,255,.85); display:none; align-items:center; justify-content:center; flex-direction:column; z-index:50; font-size:15px; text-align:center; padding:20px; }
   .overlay.show { display:flex; }
+  /* カメラ撮影モード */
+  .cam { position:fixed; inset:0; z-index:60; background:#000; color:#fff; display:flex; flex-direction:column; }
+  .cam video { flex:1; min-height:0; width:100%; object-fit:contain; background:#000; }
+  .camTop { position:absolute; top:0; left:0; right:0; display:flex; justify-content:space-between; align-items:center; padding:10px 12px; background:linear-gradient(rgba(0,0,0,.6),transparent); font-size:15px; }
+  .camPanel { background:rgba(0,0,0,.85); padding:8px 10px calc(12px + env(safe-area-inset-bottom)); }
+  .camPanel .chip { background:transparent; color:#fff; border-color:#888; padding:5px 10px; font-size:13px; }
+  .camPanel .chip.on { background:var(--main); border-color:var(--main); }
+  .camPanel input { background:#222; color:#fff; border-color:#555; margin-top:6px; padding:7px 9px; font-size:14px; }
+  .camShots { display:flex; gap:6px; overflow-x:auto; margin:8px 0; min-height:56px; }
+  .camShots img { width:56px; height:56px; object-fit:cover; border-radius:6px; flex:none; border:1px solid #555; }
+  .camBtns { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:10px; }
+  .camBtns .btn { background:#333; color:#fff; padding:10px 8px; font-size:14px; }
+  .camBtns .btn.main { background:var(--main); }
+  .shutter { width:72px; height:72px; border-radius:50%; border:5px solid #fff; background:#fff; box-shadow:inset 0 0 0 3px #000; cursor:pointer; padding:0; }
+  .shutter:active { transform:scale(.94); }
+  .camFlash { position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none; transition:opacity .15s; }
+  .camFlash.on { opacity:.7; transition:none; }
+  .camBtnTop { background:rgba(255,255,255,.15); color:#fff; border:0; border-radius:999px; padding:8px 16px; font-size:15px; cursor:pointer; }
   .spinner { width:36px; height:36px; border:4px solid #ddd; border-top-color:var(--main); border-radius:50%; animation:spin 1s linear infinite; margin-bottom:12px; }
   @keyframes spin { to { transform:rotate(360deg); } }
   details summary { cursor:pointer; color:var(--sub); font-size:14px; }
@@ -103,6 +121,7 @@
 
     <div class="card">
       <h2>① 写真を選ぶ</h2>
+      <button class="btn main wide" style="margin-bottom:10px" onclick="camOpen()">📷 カメラで撮る（撮り終えたら自動で保存して次の商品へ）</button>
       <input type="file" id="photos" accept="image/*" multiple>
       <div class="thumbs" id="photoPreview"></div>
       <div class="count" id="photoCount"></div>
@@ -266,6 +285,23 @@
     </div>
   </section>
 </main>
+
+<!-- カメラ撮影モード -->
+<div class="cam hidden" id="cam">
+  <video id="camVideo" playsinline autoplay muted></video>
+  <div class="camFlash" id="camFlash"></div>
+  <div class="camTop"><span id="camInfo"></span><button class="camBtnTop" onclick="camClose()">終了</button></div>
+  <div class="camPanel">
+    <div class="chips" id="camCond"></div>
+    <input type="text" id="camMemo" placeholder="ひとことメモ（例：通電確認済み・箱なし）なくてもよい">
+    <div class="camShots" id="camShots"></div>
+    <div class="camBtns">
+      <button class="btn" onclick="camUndo()">1枚消す</button>
+      <button class="shutter" onclick="camShoot()" aria-label="撮る"></button>
+      <button class="btn main" onclick="camNext()">保存して次へ</button>
+    </div>
+  </div>
+</div>
 
 <div class="overlay" id="overlay"><div class="spinner"></div><div id="overlayText">処理中...</div></div>
 <div id="toast"></div>
@@ -457,22 +493,15 @@ function enqueue() {
     if (!confirm('状態が選ばれていません。このまま登録しますか？')) return;
   }
   showMsg('');
-  const memo = $('memo').value.trim();
-  QUEUE.push({
-    id: ++queueSeq,
-    label: (STATE.cond || '状態なし') + (memo ? '／' + memo.slice(0, 20) : '') + `（写真${PHOTOS.length}枚）`,
-    files: PHOTOS.slice(),
-    payload: {
-      condition: STATE.cond,
-      memo: memo,
-      returnable: $('returnable').checked,
-      smartphone: $('smartphone').checked,
-      addUrl: $('addUrl').value.trim(),
-      template: STATE.tpl,
-      startPrice: $('startPrice').value,
-      buyPrice: $('buyPrice').value
-    },
-    state: '待ち'
+  pushQueue(PHOTOS.slice(), {
+    condition: STATE.cond,
+    memo: $('memo').value.trim(),
+    returnable: $('returnable').checked,
+    smartphone: $('smartphone').checked,
+    addUrl: $('addUrl').value.trim(),
+    template: STATE.tpl,
+    startPrice: $('startPrice').value,
+    buyPrice: $('buyPrice').value
   });
   // 入力をリセットして次の商品へ
   PHOTOS = []; STATE.cond = ''; STATE.tpl = '自動';
@@ -480,10 +509,115 @@ function enqueue() {
   ['memo', 'addUrl', 'startPrice', 'buyPrice'].forEach(id => $(id).value = '');
   ['returnable', 'smartphone'].forEach(id => $(id).checked = false);
   renderCondChips(); renderTplChips();
-  renderQueue();
   toast('登録の順番待ちに入れました。次の商品を入力できます');
+}
+
+/** 順番待ちに1件入れて、処理を始める（写真を選ぶ登録とカメラ撮影で共通） */
+function pushQueue(files, payload) {
+  const memo = payload.memo || '';
+  QUEUE.push({
+    id: ++queueSeq,
+    label: (payload.condition || '状態なし') + (memo ? '／' + memo.slice(0, 20) : '') + `（写真${files.length}枚）`,
+    files: files,
+    payload: payload,
+    state: '待ち'
+  });
+  renderQueue();
   runQueue();
 }
+
+// ---------- カメラ撮影モード ----------
+// 撮る → 撮る → …「保存して次へ」で順番待ちに入れて、カメラは開いたまま次の商品へ。
+// 返品可・スマホ・説明文の型は、登録画面で選んである値をこの撮影の間ずっと使う。
+const CAM = { stream: null, shots: [], cond: '', done: 0 };
+
+async function camOpen() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showMsg('この端末・ブラウザではツールの中でカメラを開けません。「ファイルを選択」からカメラで撮ってください。');
+    return;
+  }
+  CAM.shots = []; CAM.cond = ''; CAM.done = 0; $('camMemo').value = '';
+  $('cam').classList.remove('hidden');
+  renderCam();
+  await camStart();
+}
+async function camStart() {
+  camStopStream();
+  try {
+    CAM.stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false
+    });
+    $('camVideo').srcObject = CAM.stream;
+  } catch (e) {
+    $('cam').classList.add('hidden');
+    showMsg('カメラを使えませんでした：' + (e.name === 'NotAllowedError' ? 'カメラの使用が許可されていません。ブラウザの設定でこのページのカメラを許可してください' : (e.message || e.name)));
+  }
+}
+function camStopStream() {
+  if (CAM.stream) CAM.stream.getTracks().forEach(t => t.stop());
+  CAM.stream = null;
+}
+function renderCam() {
+  $('camInfo').textContent = `${CAM.done + 1}品目・${CAM.shots.length}枚` + (CAM.done ? `（保存済み ${CAM.done}品）` : '');
+  renderChips('camCond', STATE.conditions, CAM.cond, c => { CAM.cond = (CAM.cond === c ? '' : c); renderCam(); });
+  const box = $('camShots'); box.innerHTML = '';
+  CAM.shots.forEach(s => { const img = document.createElement('img'); img.src = s.url; box.appendChild(img); });
+  box.scrollLeft = box.scrollWidth;
+}
+function camShoot() {
+  const v = $('camVideo');
+  if (!CAM.stream || !v.videoWidth) { toast('カメラの準備中です'); return; }
+  const c = document.createElement('canvas');
+  c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0);
+  const f = $('camFlash'); f.classList.add('on'); setTimeout(() => f.classList.remove('on'), 80);
+  if (navigator.vibrate) navigator.vibrate(30);
+  c.toBlob(b => {
+    if (!b) { toast('撮れませんでした。もう一度押してください'); return; }
+    const n = CAM.shots.length + 1;
+    CAM.shots.push({ file: new File([b], `cam_${String(n).padStart(2, '0')}.jpg`, { type: 'image/jpeg' }), url: URL.createObjectURL(b) });
+    renderCam();
+  }, 'image/jpeg', 0.92);
+}
+function camUndo() {
+  const s = CAM.shots.pop();
+  if (s) URL.revokeObjectURL(s.url);
+  renderCam();
+}
+/** 今の商品を保存（順番待ちへ）して、次の商品の撮影へ */
+function camNext() {
+  if (!CAM.shots.length) { toast('先に写真を撮ってください'); return false; }
+  pushQueue(CAM.shots.map(s => s.file), {
+    condition: CAM.cond,
+    memo: $('camMemo').value.trim(),
+    returnable: $('returnable').checked,
+    smartphone: $('smartphone').checked,
+    addUrl: '',
+    template: STATE.tpl,
+    startPrice: '',
+    buyPrice: ''
+  });
+  CAM.shots.forEach(s => URL.revokeObjectURL(s.url));
+  CAM.shots = []; CAM.cond = ''; CAM.done++; $('camMemo').value = '';
+  renderCam();
+  toast(`${CAM.done}品目を保存の順番待ちに入れました。次の商品をどうぞ`);
+  return true;
+}
+function camClose() {
+  if (CAM.shots.length) {
+    if (confirm(`撮った写真${CAM.shots.length}枚がまだ保存されていません。保存して終わりますか？\n（キャンセルを押すと、この写真は捨てて終わります）`)) camNext();
+    else { CAM.shots.forEach(s => URL.revokeObjectURL(s.url)); CAM.shots = []; }
+  }
+  camStopStream();
+  $('camVideo').srcObject = null;
+  $('cam').classList.add('hidden');
+  if (CAM.done) toast(`カメラで${CAM.done}品を保存の順番待ちに入れました`);
+}
+// 別のアプリに切りかえたらカメラを止め、戻ったら再開する
+document.addEventListener('visibilitychange', () => {
+  if ($('cam').classList.contains('hidden')) return;
+  if (document.hidden) camStopStream(); else camStart();
+});
 
 async function runQueue() {
   if (queueRunning) return;
