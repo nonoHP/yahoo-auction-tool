@@ -153,6 +153,7 @@
   <!-- ===== 一覧 ===== -->
   <section id="viewList" class="hidden">
     <input type="text" id="search" placeholder="管理番号・商品名・型式で検索" oninput="renderList()">
+    <div class="card" id="summary"></div>
     <div class="chips" id="statusChips" style="margin:10px 0"></div>
     <div id="list"></div>
   </section>
@@ -169,6 +170,7 @@
       <input type="text" id="cClient" autocomplete="off">
       <label class="lb">Gemini APIキー</label>
       <input type="password" id="cKey" autocomplete="off">
+      <div class="toggle"><input type="checkbox" id="cEnhance"><label for="cEnhance">写真を少し明るく・くっきりしてから保存する</label></div>
       <p class="hint">キーはこのブラウザの中にだけ保存され、GitHub やスプレッドシートには送りません。別の端末で使うときは、そこでも入れてください。</p>
       <button class="btn main wide" style="margin-top:12px" onclick="saveSettings()">保存してログイン</button>
     </div>
@@ -227,6 +229,19 @@
         <textarea id="dDesc" rows="14" oninput="onEdit()"></textarea>
         <button class="btn ok wide hidden" id="btnSave" onclick="saveFinal()" style="margin-top:8px">手直しを保存</button>
       </div>
+    </div>
+
+    <div class="card">
+      <button class="btn main wide" onclick="copyAll()">AppTool 用にまとめてコピー（タイトル・説明文・状態・カテゴリ・価格）</button>
+    </div>
+    <div class="card">
+      <details>
+        <summary>開始価格・即決価格をAIに提案してもらう</summary>
+        <p class="hint">「ヤフオク落札相場 ↗」を開いて、落札価格の部分をコピーして貼ると正確になります（空でも知識から推定します）。</p>
+        <textarea id="marketText" rows="3" placeholder="落札相場のページの文を貼る"></textarea>
+        <button class="btn wide" style="margin-top:8px" onclick="suggestPrice()">提案してもらう</button>
+        <div id="priceSuggest" class="hint"></div>
+      </details>
     </div>
 
     <!-- 出品の項目 -->
@@ -387,7 +402,7 @@ async function login() {
 function fillSettings() {
   const c = API.cfg();
   $('cSheet').value = c.sheetId || ''; $('cFolder').value = c.folderId || '';
-  $('cClient').value = c.clientId || ''; $('cKey').value = c.geminiKey || '';
+  $('cClient').value = c.clientId || ''; $('cKey').value = c.geminiKey || ''; $('cEnhance').checked = !!c.enhance;
 }
 function idFrom(v, re) { v = String(v || '').trim(); const m = v.match(re); return m ? m[1] : v; }
 async function saveSettings() {
@@ -395,7 +410,8 @@ async function saveSettings() {
     sheetId: idFrom($('cSheet').value, /\/d\/([\w-]+)/),
     folderId: idFrom($('cFolder').value, /folders\/([\w-]+)/),
     clientId: $('cClient').value.trim(),
-    geminiKey: $('cKey').value.trim()
+    geminiKey: $('cKey').value.trim(),
+    enhance: $('cEnhance').checked
   });
   fillSettings();
   toast('保存しました');
@@ -470,7 +486,9 @@ function resizeImage(file, max, quality, index) {
       w = Math.round(w * s); h = Math.round(h * s);
       const c = document.createElement('canvas');
       c.width = w; c.height = h;
-      c.getContext('2d').drawImage(img, 0, 0, w, h);
+      const ctx = c.getContext('2d');
+      if (API.cfg().enhance) ctx.filter = 'brightness(1.06) contrast(1.06) saturate(1.05)';
+      ctx.drawImage(img, 0, 0, w, h);
       URL.revokeObjectURL(url);
       const base = file.name.replace(/\.[^.]+$/, '').replace(/[\\/]/g, '_');
       // 選んだ順番を保つため、先頭に番号をつける
@@ -678,7 +696,7 @@ function renderQueue() {
 async function refreshList() { STATE.items = await call('apiListItems'); if (!$('viewList').classList.contains('hidden')) renderList(); }
 
 function renderStatusChips() {
-  renderChips('statusChips', ['すべて', '解析済', '生成済', '出品済', '未落札', '落札済', 'エラー'], STATE.filter,
+  renderChips('statusChips', ['すべて', '要対応', '発送待ち', '解析済', '生成済', '出品済', '未落札', '落札済', 'エラー'], STATE.filter,
     s => { STATE.filter = s; renderStatusChips(); renderList(); });
 }
 
@@ -686,8 +704,9 @@ function renderList() {
   const q = $('search').value.trim().toLowerCase();
   const box = $('list');
   box.innerHTML = '';
+  renderSummary();
   const items = STATE.items.filter(it =>
-    (STATE.filter === 'すべて' || it.status === STATE.filter) &&
+    (STATE.filter === 'すべて' || (STATE.filter === '要対応' ? needsAction(it) : STATE.filter === '発送待ち' ? waitingShip(it) : it.status === STATE.filter)) &&
     (!q || (it.no + ' ' + it.name + ' ' + it.model + ' ' + it.title).toLowerCase().includes(q)));
   if (!items.length) { box.innerHTML = '<p style="color:#777">該当する商品はありません。</p>'; return; }
   items.forEach(it => {
@@ -716,6 +735,30 @@ function renderList() {
     }
     c.onclick = () => loadDetail(it.no);
     box.appendChild(c);
+  });
+}
+
+function daysSince(d) { const t = Date.parse(String(d || '').replace(/\//g, '-')); return isNaN(t) ? 0 : Math.floor((Date.now() - t) / 86400000); }
+function waitingShip(it) { return it.status === '落札済' && (it.deal === '入金待ち' || it.deal === '入金済み' || !it.deal); }
+function needsAction(it) {
+  return (it.status === '未落札') || (it.relistCount >= STATE.hardToSell && it.status !== '落札済') ||
+    (it.status === '出品済' && daysSince(it.relistAt || it.listedAt) >= 14) || it.status === 'エラー';
+}
+function renderSummary() {
+  const box = $('summary'); box.innerHTML = '';
+  const sold = STATE.items.filter(it => it.status === '落札済');
+  const months = {};
+  sold.forEach(it => { const m = (it.soldAt || '').slice(0, 7) || '日付なし'; months[m] = months[m] || { n: 0, sum: 0 }; months[m].n++; months[m].sum += Number(it.soldPrice) || 0; });
+  const avgRelist = sold.length ? (sold.reduce((a, it) => a + it.relistCount, 0) / sold.length).toFixed(1) : '—';
+  const daysList = sold.map(it => daysSince(it.listedAt) - daysSince(it.soldAt)).filter(d => d >= 0);
+  const avgDays = daysList.length ? (daysList.reduce((a, b) => a + b, 0) / daysList.length).toFixed(1) : '—';
+  const h = document.createElement('h2'); h.textContent = '売上の集計'; box.appendChild(h);
+  const p = document.createElement('div'); p.style.fontSize = '14px';
+  p.textContent = `落札 ${sold.length}件・合計 ${yen(sold.reduce((a, it) => a + (Number(it.soldPrice) || 0), 0))}　売れるまで平均 再出品${avgRelist}回・${avgDays}日` +
+    `　発送待ち ${STATE.items.filter(waitingShip).length}件　要対応 ${STATE.items.filter(needsAction).length}件`;
+  box.appendChild(p);
+  Object.keys(months).sort().reverse().slice(0, 6).forEach(m => {
+    const d = document.createElement('div'); d.className = 't'; d.textContent = `${m}：${months[m].n}件 ${yen(months[m].sum)}`; box.appendChild(d);
   });
 }
 
@@ -815,6 +858,10 @@ function renderTrade(item) {
     add(btn('落札された', '', () => askSold()));
   }
   if (s === '落札済') {
+    add(p('取引の状況：' + (item.deal || '入金待ち') + (item.soldAt ? `（落札日 ${item.soldAt}）` : '')));
+    const row = document.createElement('div'); row.className = 'row';
+    (item.deals || []).forEach(d => { const b = btn(d, d === item.deal ? 'ok sm' : 'sm', () => setDeal(d)); row.appendChild(b); });
+    add(row);
     add(btn('落札額を直す', 'sm', () => askSold()));
   }
 
@@ -863,6 +910,36 @@ async function withItem(text, fn, okText) {
 function guardUnsaved() {
   if (STATE.dirty || STATE.listingDirty) { showMsg('保存していない変更があります。先に保存ボタンを押してください。'); return false; }
   return true;
+}
+
+function setDeal(d) {
+  const no = STATE.current.no;
+  withItem('記録しています...', () => call('apiSetDeal', no, d), d + 'にしました');
+}
+function copyAll() {
+  const it = STATE.current;
+  const text = [
+    '【タイトル】', $('dTitle').value.trim(), '',
+    '【商品の状態】', $('fYCond').value || '（未選択）',
+    '【カテゴリ】', $('fCategory').value || '（未入力）',
+    '【開始価格】', $('fStart').value || '（未入力）', '【即決価格】', $('fBuy').value || '（なし）',
+    '【出品期間】', ($('fDuration').value || '') + '日', '【発送までの日数】', $('fShipDays').value || '',
+    '', '【説明文】', $('dDesc').value
+  ].join('\n');
+  const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+  ta.remove();
+  if (ok) toast('まとめてコピーしました'); else if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast('まとめてコピーしました'), () => toast('コピーできませんでした'));
+}
+async function suggestPrice() {
+  const no = STATE.current.no;
+  busy('AIが価格を考えています...');
+  try {
+    const r = await call('apiSuggestPrice', no, $('marketText').value);
+    $('fStart').value = r.startPrice; $('fBuy').value = r.buyPrice; listingDirty();
+    $('priceSuggest').textContent = `提案：開始 ${yen(r.startPrice)}・即決 ${yen(r.buyPrice)}。${r.reason}（「出品の項目を保存」で確定）`;
+  } catch (e) { showMsg(errText(e)); }
+  busy('');
 }
 
 function saveFinal() {

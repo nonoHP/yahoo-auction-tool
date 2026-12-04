@@ -29,13 +29,15 @@
     INST_TITLE: 17, INST_DESC: 18, REF_TITLE: 19, REF_DESC: 20,
     STATUS: 21, LISTED_AT: 22, SOLD_PRICE: 23, FOLDER_ID: 24, UPDATED: 25, NOTE: 26,
     Y_COND: 27, CATEGORY: 28, START_PRICE: 29, BUY_PRICE: 30, DURATION: 31, SHIP_DAYS: 32, TEMPLATE: 33,
-    RELIST_COUNT: 34, RELIST_AT: 35, HISTORY: 36
+    RELIST_COUNT: 34, RELIST_AT: 35, HISTORY: 36,
+    SOLD_AT: 37, DEAL: 38
   };
-  const LAST_COL = COL.HISTORY;
+  const LAST_COL = COL.DEAL;
+  const DEALS = ['入金待ち', '入金済み', '発送済み', '取引完了'];
   const NEW_HEADERS = [
     'ステータス', '出品日', '落札額', '写真フォルダID', '更新日時', 'メモ・エラー',
     'ヤフオクの状態', 'カテゴリ（案）', '開始価格', '即決価格', '出品期間（日）', '発送までの日数', '説明文の型',
-    '再出品回数', '最終再出品日', '出品・価格の履歴'
+    '再出品回数', '最終再出品日', '出品・価格の履歴', '落札日', '取引の状況'
   ];
   const STATUS = { ANALYZED: '解析済', GENERATED: '生成済', LISTED: '出品済', UNSOLD: '未落札', SOLD: '落札済', ERROR: 'エラー' };
   const CONDITIONS = ['新品・未開封', '新品・開封済み', '未使用', '中古・美品', '中古', '動作未確認', 'ジャンク'];
@@ -609,9 +611,10 @@ ${no}
   /** 一覧（新しい順） */
   async function apiListItems() {
     // 一覧に要る列だけ読む（B〜D・O・S・U〜W・AC・AH〜AI）
-    const [bd, o, sCol, uw, ac, ahai] = await batchGet([
+    const [bd, o, sCol, uw, ac, ahai, akal] = await batchGet([
       `${q(DB_SHEET)}!B${FIRST_ROW}:D`, `${q(DB_SHEET)}!O${FIRST_ROW}:O`, `${q(DB_SHEET)}!S${FIRST_ROW}:S`,
-      `${q(DB_SHEET)}!U${FIRST_ROW}:W`, `${q(DB_SHEET)}!AC${FIRST_ROW}:AC`, `${q(DB_SHEET)}!AH${FIRST_ROW}:AI`
+      `${q(DB_SHEET)}!U${FIRST_ROW}:W`, `${q(DB_SHEET)}!AC${FIRST_ROW}:AC`, `${q(DB_SHEET)}!AH${FIRST_ROW}:AI`,
+      `${q(DB_SHEET)}!AK${FIRST_ROW}:AL`
     ]);
     const items = [];
     for (let i = 0; i < bd.length; i++) {
@@ -631,7 +634,9 @@ ${no}
         soldPrice: numOrEmpty(toNum(u[2])),
         relistCount: Number(toNum(h[0])) || 0,
         relistAt: String(h[1] || ''),
-        listedAt: String(u[1] || '')
+        listedAt: String(u[1] || ''),
+        soldAt: String((akal[i] || [])[0] || ''),
+        deal: String((akal[i] || [])[1] || '')
       });
     }
     return items.reverse();
@@ -672,7 +677,10 @@ ${no}
       template: String(r[COL.TEMPLATE - 1] || ''),
       relistCount: Number(toNum(r[COL.RELIST_COUNT - 1])) || 0,
       relistAt: String(r[COL.RELIST_AT - 1] || ''),
-      history: String(r[COL.HISTORY - 1] || '')
+      history: String(r[COL.HISTORY - 1] || ''),
+      soldAt: String(r[COL.SOLD_AT - 1] || ''),
+      deal: String(r[COL.DEAL - 1] || ''),
+      deals: DEALS
     };
   }
 
@@ -863,8 +871,35 @@ ${no}
     if (!n) throw new Error('落札額を数字で入れてください');
     const row = await findRowByNo(no);
     const r = await readRow(row);
-    await setCells(row, { [COL.STATUS]: STATUS.SOLD, [COL.SOLD_PRICE]: n, [COL.HISTORY]: addHistoryText(r[COL.HISTORY - 1], `落札 ${yen(n)}`), [COL.UPDATED]: nowText() });
+    const cells = { [COL.STATUS]: STATUS.SOLD, [COL.SOLD_PRICE]: n, [COL.HISTORY]: addHistoryText(r[COL.HISTORY - 1], `落札 ${yen(n)}`), [COL.UPDATED]: nowText() };
+    if (!r[COL.SOLD_AT - 1]) cells[COL.SOLD_AT] = todayText();
+    if (!r[COL.DEAL - 1]) cells[COL.DEAL] = DEALS[0];
+    await setCells(row, cells);
     return apiGetItem(no);
+  }
+
+  /** 取引の状況（入金待ち → 入金済み → 発送済み → 取引完了） */
+  async function apiSetDeal(no, deal) {
+    if (DEALS.indexOf(deal) < 0) throw new Error('取引の状況が正しくありません');
+    const row = await findRowByNo(no);
+    const r = await readRow(row);
+    await setCells(row, { [COL.DEAL]: deal, [COL.HISTORY]: addHistoryText(r[COL.HISTORY - 1], deal), [COL.UPDATED]: nowText() });
+    return apiGetItem(no);
+  }
+
+  /** 相場を見て開始価格・即決価格の案を出す（相場ページの文を貼ってもらう） */
+  async function apiSuggestPrice(no, marketText) {
+    const r = await readRow(await findRowByNo(no));
+    const prompt = `あなたはヤフオク出品のプロです。次の商品の開始価格と即決価格を提案してください。
+- 商品: ${r[COL.NAME - 1]}（型式: ${r[COL.MODEL - 1]}、メーカー: ${r[COL.MAKER - 1]}）
+- 状態: ${r[COL.CONDITION - 1]}
+- 再出品の回数: ${toNum(r[COL.RELIST_COUNT - 1]) || 0}
+- 落札相場（ユーザーが貼りつけた文。なければ知識から推定）:
+${String(marketText || 'なし').substring(0, 6000)}
+ルール：落札されやすさを優先。開始価格は相場の中央値より少し下、即決価格は相場の上の方。10円単位の整数。
+JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根拠を1〜2文"}`;
+    const j = await callGemini([{ text: prompt }], true);
+    return { startPrice: toNum(j.startPrice), buyPrice: toNum(j.buyPrice), reason: String(j.reason || '') };
   }
 
   // ---------- 写真 ----------
@@ -972,7 +1007,7 @@ ${no}
   const API = {
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, setupSheets: setupSheets, onLoginNeeded: null,
     apiInit, apiListItems, apiGetItem, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
-    apiMarkListed, apiMarkUnsold, apiRelist, apiMarkSold, apiGetPhotos, apiAddPhotos, apiDeletePhoto, apiDownloadPhotosZip,
+    apiMarkListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiAddPhotos, apiDeletePhoto, apiDownloadPhotosZip,
     _test: { colL, toNum, yen, folderName, parseJsonLoose, addHistoryText, isTrue }
   };
   window.API = API;

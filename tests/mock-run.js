@@ -191,6 +191,9 @@ const ok = (label) => console.log('OK  ' + label);
   assert(/再出品1回目 開始2,000円→1,800円/.test(it.history.split('\n')[0]), '履歴の一番上が最新');
   it = await API.apiMarkSold('G0002', '1,900'); assert.strictEqual(it.status, '落札済'); assert.strictEqual(it.soldPrice, '1900');
   await assert.rejects(API.apiMarkSold('G0002', 'abc'), /数字/);
+  assert(it.soldAt && it.deal === '入金待ち', '落札日と入金待ち');
+  it = await API.apiSetDeal('G0002', '発送済み'); assert.strictEqual(it.deal, '発送済み');
+  assert.strictEqual(sheets['2026'][2][37], '取引の状況', 'AL3 の見出し');
   ok('出品→未落札→再出品→落札（履歴・回数・価格）');
 
   it = await API.apiMarkListed('G0001', true); it = await API.apiMarkListed('G0001', false);
