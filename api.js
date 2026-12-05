@@ -40,11 +40,12 @@
     '再出品回数', '最終再出品日', '出品・価格の履歴', '落札日', '取引の状況'
   ];
   const STATUS = { ANALYZED: '解析済', GENERATED: '生成済', LISTED: '出品済', UNSOLD: '未落札', SOLD: '落札済', ERROR: 'エラー' };
-  const CONDITIONS = ['新品・未開封', '新品・開封済み', '未使用', '中古・美品', '中古', '動作未確認', 'ジャンク'];
+  const CONDITIONS = ['新品・未開封', '新品・開封済み', '未使用', '未使用に近い', '中古・美品', '中古（やや傷・汚れ）', '傷・汚れあり', '全体的に状態が悪い', '動作未確認', 'ジャンク（部品取り）'];
   const YAHOO_CONDITIONS = ['未使用', '未使用に近い', '目立った傷や汚れなし', 'やや傷や汚れあり', '傷や汚れあり', '全体的に状態が悪い'];
 
   // 「設定」シートの初期値（シートで書きかえれば、コードを触らずに変えられる）
   const DEFAULT_SETTINGS = [
+    ['返品可の初期値', 'FALSE', 'TRUE にすると、新しく登録する商品はすべて返品可（1件ずつは詳細画面で直せる）'],
     ['Gemini APIキー', '', 'ここに貼ると、どの端末でもキーを入れずに使える（このシートは自分だけが見られる状態にしておく）'],
     ['モデル名', 'gemini-3.5-flash-lite', 'Geminiのモデル名（2026/12/4時点で安定版・終了予定なし。画質重視なら gemini-3.8-flash）'],
     ['タイトル上限', '65', 'ヤフオクのタイトル上限（文字）'],
@@ -281,7 +282,8 @@
       shipDaysOptions: String(map['発送日数の選択肢']).split(/[,、]/).map(x => x.trim()).filter(Boolean),
       defaultShipDays: map['発送日数の初期値'],
       discountRate: Number(map['再出品の値下げ率']) || 0,
-      hardToSell: Number(map['売れにくい目安']) || 3
+      hardToSell: Number(map['売れにくい目安']) || 3,
+      defaultReturn: isTrue(String(map['返品可の初期値']).trim())
     };
     return _settingsCache;
   }
@@ -739,7 +741,7 @@ ${no}
     rowData[COL.PROD_URL - 1] = `https://www.google.com/search?q=${qw}`;
     rowData[COL.YAHOO_URL - 1] = `https://auctions.yahoo.co.jp/closedsearch/closedsearch?p=${qw}`;
     rowData[COL.SPEC - 1] = analyzed.spec;
-    rowData[COL.RETURN - 1] = !!payload.returnable;
+    rowData[COL.RETURN - 1] = !!payload.returnable || s.defaultReturn;
     rowData[COL.SMARTPHONE - 1] = smartphone;
     rowData[COL.CONDITION - 1] = condition;
     rowData[COL.ADD_URL - 1] = payload.addUrl || '';
