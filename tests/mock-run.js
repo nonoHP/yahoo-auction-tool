@@ -14,7 +14,7 @@ global.sessionStorage = { getItem: k => store['s:' + k] ?? null, setItem: (k, v)
 global.FileReader = class {
   readAsDataURL(blob) { blob.arrayBuffer().then(b => { this.result = `data:${blob.type};base64,` + Buffer.from(b).toString('base64'); this.onload(); }); }
 };
-localStorage.setItem('yahooTool.cfg', JSON.stringify({ sheetId: 'SHEET', folderId: 'PARENT', clientId: 'CID', geminiKey: 'KEY' }));
+localStorage.setItem('yahooTool.cfg', JSON.stringify({ sheetId: 'SHEET', folderId: 'PARENT', clientId: 'CID', geminiKey: 'KEY', test: true }));
 sessionStorage.setItem('yahooTool.token', JSON.stringify({ token: 'TOKEN', exp: Date.now() + 3600e3 }));
 
 // ---------- 偽のスプレッドシート ----------

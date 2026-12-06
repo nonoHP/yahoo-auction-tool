@@ -133,6 +133,14 @@
 </style>
 </head>
 <body>
+<div id="passGate" style="position:fixed;inset:0;z-index:100;background:#f5f5f7;display:flex;align-items:center;justify-content:center;padding:20px">
+  <div class="card" style="width:100%;max-width:340px;text-align:center">
+    <h2>ヤフオク出品ツール</h2>
+    <input type="password" id="passInput" placeholder="パスワード" autocomplete="current-password" onkeydown="if(event.key==='Enter')checkPass()">
+    <div id="passErr" style="color:var(--warn);font-size:13px;min-height:18px;margin:6px 0"></div>
+    <button class="btn main wide" onclick="checkPass()">開く</button>
+  </div>
+</div>
 <header>
   <h1>ヤフオク出品ツール <span class="row"><span id="queueBadge" class="hidden" onclick="showTab('new')"></span><button id="btnLogin" onclick="login()">Googleにログイン</button></span></h1>
   <nav>
@@ -195,18 +203,9 @@
   <!-- ===== 設定（このブラウザにだけ保存） ===== -->
   <section id="viewSettings" class="hidden">
     <div class="card">
-      <h2>つなぎ先（このブラウザにだけ保存されます）</h2>
-      <label class="lb">スプレッドシートID（URLの /d/ と /edit の間。URLをそのまま貼ってもよい）</label>
-      <input type="text" id="cSheet" autocomplete="off">
-      <label class="lb">写真の親フォルダID（フォルダURLの最後。URLをそのまま貼ってもよい）</label>
-      <input type="text" id="cFolder" autocomplete="off">
-      <label class="lb">GoogleのクライアントID（〜.apps.googleusercontent.com）</label>
-      <input type="text" id="cClient" autocomplete="off">
-      <label class="lb">Gemini APIキー</label>
-      <input type="password" id="cKey" autocomplete="off">
-      <div class="toggle"><input type="checkbox" id="cEnhance"><label for="cEnhance">写真を少し明るく・くっきりしてから保存する</label></div>
-      <p class="hint">キーはこのブラウザの中にだけ保存され、GitHub やスプレッドシートには送りません。別の端末で使うときは、そこでも入れてください。</p>
-      <button class="btn main wide" style="margin-top:12px" onclick="saveSettings()">保存してログイン</button>
+      <h2>写真</h2>
+      <div class="toggle"><input type="checkbox" id="cEnhance" onchange="saveSettings()"><label for="cEnhance">写真を少し明るく・くっきりしてから保存する</label></div>
+      <p class="hint">つなぎ先（スプレッドシート・写真フォルダ・ログイン）はツールに組み込み済みです。Gemini APIキーはスプレッドシートの「設定」シートの「Gemini APIキー」から読みます。</p>
     </div>
     <div class="card">
       <h2>スプレッドシートの準備</h2>
@@ -401,7 +400,23 @@ function fillSelect(sel, options, value, blankLabel) {
 }
 
 // ---------- 初期化 ----------
-window.addEventListener('load', () => { API.onLoginNeeded = () => loginState(); fillSettings(); loadAll(); });
+// パスワード（使う人は1人だけ。合っていたらこの端末では次から聞かない）
+const PASS_HASH = 'aea954b7ef544ade9ec0ae2463d6c950ce9b0f427c7df79ade9edd7ecfd01b21';
+async function hashText(t) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('yahooTool:' + t));
+  return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join('');
+}
+async function checkPass() {
+  if (await hashText($('passInput').value) === PASS_HASH) {
+    localStorage.setItem('yahooTool.pass', PASS_HASH);
+    $('passGate').remove(); startApp();
+  } else { $('passErr').textContent = 'パスワードが違います'; $('passInput').select(); }
+}
+function startApp() { API.onLoginNeeded = () => loginState(); fillSettings(); loadAll(); }
+window.addEventListener('load', () => {
+  if (localStorage.getItem('yahooTool.pass') === PASS_HASH) { $('passGate').remove(); startApp(); }
+  else $('passInput').focus();
+});
 
 async function loadAll() {
   busy('読み込み中...');
@@ -416,7 +431,7 @@ async function loadAll() {
     loginState();
     if (!init.ready) { showTab('settings'); showMsg('はじめに「設定」でスプレッドシートID・写真の親フォルダID・GoogleのクライアントID・Gemini APIキーを入れてください。', 'info'); }
     else if (!init.loggedIn) showMsg('右上の「Googleにログイン」を押してください。', 'info');
-    else if (!init.hasKey) showMsg('Gemini APIキーが未設定です。「設定」で入れてください。');
+    else if (!init.hasKey) showMsg('Gemini APIキーが読めません。スプレッドシートの「設定」シートの「Gemini APIキー」にキーを貼ってください。');
   } catch (e) {
     showMsg('読み込みに失敗しました：' + errText(e));
   }
@@ -433,24 +448,11 @@ async function login() {
   try { await API.signIn(); showMsg(''); loginState(); await loadAll(); }
   catch (e) { showMsg(errText(e)); }
 }
-function fillSettings() {
-  const c = API.cfg();
-  $('cSheet').value = c.sheetId || ''; $('cFolder').value = c.folderId || '';
-  $('cClient').value = c.clientId || ''; $('cKey').value = c.geminiKey || ''; $('cEnhance').checked = !!c.enhance;
-}
+function fillSettings() { $('cEnhance').checked = !!API.cfg().enhance; }
 function idFrom(v, re) { v = String(v || '').trim(); const m = v.match(re); return m ? m[1] : v; }
 async function saveSettings() {
-  API.saveCfg({
-    sheetId: idFrom($('cSheet').value, /\/d\/([\w-]+)/),
-    folderId: idFrom($('cFolder').value, /folders\/([\w-]+)/),
-    clientId: $('cClient').value.trim(),
-    geminiKey: $('cKey').value.trim(),
-    enhance: $('cEnhance').checked
-  });
-  fillSettings();
+  const c = API.cfg(); c.enhance = $('cEnhance').checked; API.saveCfg(c);
   toast('保存しました');
-  showTab('new');
-  if (!API.loggedIn()) await login(); else await loadAll();
 }
 async function prepareSheets() {
   busy('シートを準備しています...');

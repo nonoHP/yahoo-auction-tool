@@ -102,7 +102,13 @@
   // ============================================================
   const CFG_KEY = 'yahooTool.cfg';
   const TOKEN_KEY = 'yahooTool.token';
-  function cfg() { try { return JSON.parse(localStorage.getItem(CFG_KEY) || '{}'); } catch (e) { return {}; } }
+  // 使う人は1人だけなので、つなぎ先はここに固定（Gemini キーはスプレッドシートの「設定」シートから読む）
+  const FIXED = {
+    sheetId: '10TR5cX610r0v9q2BpIM7XWUc_VkFBt639ejPqf4nc5A',
+    folderId: '1-ivq8bdoKAE-qtPc4wWe114u-dganOls',
+    clientId: '535979008937-rio22ip9ce9tfvmico5544bbvu8v521m.apps.googleusercontent.com'
+  };
+  function cfg() { let c = {}; try { c = JSON.parse(localStorage.getItem(CFG_KEY) || '{}'); } catch (e) {} return Object.assign(c, c.test ? {} : FIXED); }
   function saveCfg(c) { localStorage.setItem(CFG_KEY, JSON.stringify(c)); _settingsCache = null; _templatesCache = null; }
   function need(name) {
     const v = cfg()[name];
