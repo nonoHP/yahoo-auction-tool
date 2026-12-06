@@ -205,7 +205,7 @@
     <div class="card">
       <h2>写真</h2>
       <div class="toggle"><input type="checkbox" id="cEnhance" onchange="saveSettings()"><label for="cEnhance">写真を少し明るく・くっきりしてから保存する</label></div>
-      <p class="hint">つなぎ先（スプレッドシート・写真フォルダ・ログイン）はツールに組み込み済みです。Gemini APIキーはスプレッドシートの「設定」シートの「Gemini APIキー」から読みます。</p>
+      <p class="hint">つなぎ先（スプレッドシート・写真フォルダ・ログイン）はツールに組み込み済みです。Gemini APIキーはパスワードで暗号化してツールに組み込んであり、パスワードを入れたときに元に戻します。</p>
     </div>
     <div class="card">
       <h2>スプレッドシートの準備</h2>
@@ -408,13 +408,15 @@ async function hashText(t) {
 }
 async function checkPass() {
   if (await hashText($('passInput').value) === PASS_HASH) {
+    $('passErr').textContent = '開いています...';
+    try { await API.unlockKey($('passInput').value); } catch (e) { $('passErr').textContent = 'キーを元に戻せませんでした'; return; }
     localStorage.setItem('yahooTool.pass', PASS_HASH);
     $('passGate').remove(); startApp();
   } else { $('passErr').textContent = 'パスワードが違います'; $('passInput').select(); }
 }
 function startApp() { API.onLoginNeeded = () => loginState(); fillSettings(); loadAll(); }
 window.addEventListener('load', () => {
-  if (localStorage.getItem('yahooTool.pass') === PASS_HASH) { $('passGate').remove(); startApp(); }
+  if (localStorage.getItem('yahooTool.pass') === PASS_HASH && API.cfg().geminiKey) { $('passGate').remove(); startApp(); }
   else $('passInput').focus();
 });
 
@@ -431,7 +433,7 @@ async function loadAll() {
     loginState();
     if (!init.ready) { showTab('settings'); showMsg('はじめに「設定」でスプレッドシートID・写真の親フォルダID・GoogleのクライアントID・Gemini APIキーを入れてください。', 'info'); }
     else if (!init.loggedIn) showMsg('右上の「Googleにログイン」を押してください。', 'info');
-    else if (!init.hasKey) showMsg('Gemini APIキーが読めません。スプレッドシートの「設定」シートの「Gemini APIキー」にキーを貼ってください。');
+    else if (!init.hasKey) showMsg('Gemini APIキーが読めません。ページを読み込み直して、パスワードを入れ直してください。');
   } catch (e) {
     showMsg('読み込みに失敗しました：' + errText(e));
   }

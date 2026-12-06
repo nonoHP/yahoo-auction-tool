@@ -46,7 +46,6 @@
   // 「設定」シートの初期値（シートで書きかえれば、コードを触らずに変えられる）
   const DEFAULT_SETTINGS = [
     ['返品可の初期値', 'FALSE', 'TRUE にすると、新しく登録する商品はすべて返品可（1件ずつは詳細画面で直せる）'],
-    ['Gemini APIキー', '', 'ここに貼ると、どの端末でもキーを入れずに使える（このシートは自分だけが見られる状態にしておく）'],
     ['モデル名', 'gemini-3.5-flash-lite', 'Geminiのモデル名（2026/12/4時点で安定版・終了予定なし。画質重視なら gemini-3.8-flash）'],
     ['タイトル上限', '65', 'ヤフオクのタイトル上限（文字）'],
     ['発送について',
@@ -102,17 +101,26 @@
   // ============================================================
   const CFG_KEY = 'yahooTool.cfg';
   const TOKEN_KEY = 'yahooTool.token';
-  // 使う人は1人だけなので、つなぎ先はここに固定（Gemini キーはスプレッドシートの「設定」シートから読む）
+  // 使う人は1人だけなので、つなぎ先はここに固定。Gemini キーはパスワードで暗号化したものだけを置く（AES-GCM・PBKDF2 60万回）
   const FIXED = {
     sheetId: '10TR5cX610r0v9q2BpIM7XWUc_VkFBt639ejPqf4nc5A',
     folderId: '1-ivq8bdoKAE-qtPc4wWe114u-dganOls',
     clientId: '535979008937-rio22ip9ce9tfvmico5544bbvu8v521m.apps.googleusercontent.com'
   };
+  const GEMINI_ENC = { s: 't3NJHZg4BGl2ZNOAaoKPOg==', i: 'wt+7R/toCbjdc2zJ', c: 'yCKwTLGsGB37fzbczMhj9bvOQ0Tlap4hJtSjd/4vkrWirrJN3T0I49zpvieNq6rVx4yD43bPnYcPzIBsBE6UFl9hbG7e' };
+  /** パスワードでキーを元に戻し、この端末に保存する（違うパスワードなら失敗） */
+  async function unlockKey(pw) {
+    const u = b => Uint8Array.from(atob(b), ch => ch.charCodeAt(0));
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
+    const k = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: u(GEMINI_ENC.s), iterations: 600000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    const key = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u(GEMINI_ENC.i) }, k, u(GEMINI_ENC.c)));
+    const c = cfg(); c.geminiKey = key; saveCfg(c);
+  }
   function cfg() { let c = {}; try { c = JSON.parse(localStorage.getItem(CFG_KEY) || '{}'); } catch (e) {} return Object.assign(c, c.test ? {} : FIXED); }
   function saveCfg(c) { localStorage.setItem(CFG_KEY, JSON.stringify(c)); _settingsCache = null; _templatesCache = null; }
   function need(name) {
     const v = cfg()[name];
-    if (!v) throw new Error('「設定」タブで ' + ({ sheetId: 'スプレッドシートID', folderId: '写真の親フォルダID', clientId: 'GoogleのクライアントID', geminiKey: 'Gemini APIキー' }[name] || name) + ' を入れてください' + (name === 'geminiKey' ? '（スプレッドシートの「設定」シートの「Gemini APIキー」に貼ってもよい）' : ''));
+    if (!v) throw new Error('「設定」タブで ' + ({ sheetId: 'スプレッドシートID', folderId: '写真の親フォルダID', clientId: 'GoogleのクライアントID', geminiKey: 'Gemini APIキー' }[name] || name) + ' を入れてください');
     return v;
   }
 
@@ -275,8 +283,6 @@
     try {
       (await getValues(`${q(SETTINGS_SHEET)}!A2:B`)).forEach(r => { if (r[0] && r[1] !== undefined && r[1] !== '') map[r[0]] = String(r[1]); });
     } catch (e) { if (e.code === 'LOGIN') throw e; }
-    const sheetKey = String(map['Gemini APIキー'] || '').trim();
-    if (sheetKey && !cfg().geminiKey) { const c = cfg(); c.geminiKey = sheetKey; localStorage.setItem(CFG_KEY, JSON.stringify(c)); }
     _settingsCache = {
       model: map['モデル名'],
       titleMax: Number(map['タイトル上限']) || 65,
@@ -1036,6 +1042,7 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
   }
 
   const API = {
+    unlockKey,
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, setupSheets: setupSheets, onLoginNeeded: null,
     apiInit, apiListItems, apiGetItem, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
     apiMarkListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiAddPhotos, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
