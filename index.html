@@ -363,6 +363,14 @@ let STATE = {
   items: [], filter: '出品待ち', cond: '', tpl: '自動', current: null, dirty: false, listingDirty: false
 };
 let PHOTOS = [];
+// ヤフオクの画像の決まり（公式ヘルプ 2026-12-08 確認）：1枚5MBまで・JPEG・1商品10枚まで・長い辺1200pxを超えると縮小される
+const YAHOO = { MAX_PHOTOS: 10, MAX_SIDE: 1200, MAX_BYTES: 5 * 1024 * 1024 };
+/** JPEG にして、5MB を超えるなら画質を下げて収める */
+function toJpeg(canvas, quality) {
+  let q = quality, data = canvas.toDataURL('image/jpeg', q).split(',')[1];
+  while (data.length * 0.75 > YAHOO.MAX_BYTES * 0.95 && q > 0.5) { q -= 0.08; data = canvas.toDataURL('image/jpeg', q).split(',')[1]; }
+  return data;
+}
 let QUEUE = [];       // {id, label, files, payload, state:'待ち'|'処理中'|'完了'|'エラー', no, error}
 let queueRunning = false;
 let queueSeq = 0;
@@ -505,6 +513,7 @@ function renderTplChips() {
 
 $('photos').addEventListener('change', (ev) => {
   PHOTOS = Array.from(ev.target.files || []);
+  if (PHOTOS.length > YAHOO.MAX_PHOTOS) { toast(`ヤフオクは1商品${YAHOO.MAX_PHOTOS}枚までなので、最初の${YAHOO.MAX_PHOTOS}枚を使います`); PHOTOS = PHOTOS.slice(0, YAHOO.MAX_PHOTOS); }
   const pv = $('photoPreview');
   pv.innerHTML = '';
   PHOTOS.slice(0, 12).forEach(f => {
@@ -533,7 +542,7 @@ function resizeImage(file, max, quality, index) {
       const base = file.name.replace(/\.[^.]+$/, '').replace(/[\\/]/g, '_');
       // 選んだ順番を保つため、先頭に番号をつける
       resolve({ name: String(index + 1).padStart(2, '0') + '_' + base + '.jpg', mime: 'image/jpeg',
-        data: c.toDataURL('image/jpeg', quality).split(',')[1] });
+        data: toJpeg(c, quality) });
     };
     img.onerror = () => reject(new Error('画像を読めません：' + file.name));
     img.src = url;
@@ -548,7 +557,7 @@ async function resizeAll(files, onStep) {
       if (onStep) onStep(`写真を加工中 ${i + 1}/${files.length}`);
       try { im = await autoEditImage(files[i], i); } catch (e) { console.warn('自動加工できず元の写真を使う', e); }
     }
-    out.push(im || await resizeImage(files[i], 1600, 0.85, i));
+    out.push(im || await resizeImage(files[i], YAHOO.MAX_SIDE, 0.9, i));
   }
   return out;
 }
@@ -560,7 +569,7 @@ function loadImg(src) {
 async function autoEditImage(file, index) {
   const url = URL.createObjectURL(file);
   const src = await loadImg(url); URL.revokeObjectURL(url);
-  const s = Math.min(1, 1600 / Math.max(src.width, src.height));
+  const s = Math.min(1, YAHOO.MAX_SIDE / Math.max(src.width, src.height));
   const w = Math.round(src.width * s), h = Math.round(src.height * s);
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const ctx = c.getContext('2d', { willReadFrequently: true });
@@ -607,7 +616,7 @@ async function autoEditImage(file, index) {
   }
   ctx.putImageData(img, 0, 0);
   const base = file.name.replace(/\.[^.]+$/, '').replace(/[\/]/g, '_');
-  return { name: String(index + 1).padStart(2, '0') + '_' + base + '.jpg', mime: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.88).split(',')[1] };
+  return { name: String(index + 1).padStart(2, '0') + '_' + base + '.jpg', mime: 'image/jpeg', data: toJpeg(c, 0.9) };
 }
 
 function enqueue() {
@@ -681,7 +690,7 @@ function camStopStream() {
   CAM.stream = null;
 }
 function renderCam() {
-  $('camInfo').textContent = `${CAM.done + 1}品目・${CAM.shots.length}枚` + (CAM.done ? `（保存済み ${CAM.done}品）` : '');
+  $('camInfo').textContent = `${CAM.done + 1}品目・${CAM.shots.length}/${YAHOO.MAX_PHOTOS}枚` + (CAM.done ? `（保存済み ${CAM.done}品）` : '');
   renderChips('camCond', STATE.conditions, CAM.cond, c => { CAM.cond = (CAM.cond === c ? '' : c); renderCam(); });
   const box = $('camShots'); box.innerHTML = '';
   CAM.shots.forEach(s => { const img = document.createElement('img'); img.src = s.url; box.appendChild(img); });
@@ -690,6 +699,7 @@ function renderCam() {
 function camShoot() {
   const v = $('camVideo');
   if (!CAM.stream || !v.videoWidth) { toast('カメラの準備中です'); return; }
+  if (CAM.shots.length >= YAHOO.MAX_PHOTOS) { toast(`ヤフオクは1商品${YAHOO.MAX_PHOTOS}枚までです。「保存して次へ」を押してください`); return; }
   const c = document.createElement('canvas');
   c.width = v.videoWidth; c.height = v.videoHeight;
   c.getContext('2d').drawImage(v, 0, 0);

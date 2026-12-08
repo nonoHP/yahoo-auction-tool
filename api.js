@@ -949,6 +949,8 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
     const row = await findRowByNo(no);
     const r = await readRow(row);
     let folderId = await getFolderIdForNo(no, r);
+    const have = folderId ? (await sortedImageFiles(folderId)).length : 0;
+    if (have + images.length > MAX_IMAGES) throw new Error(`ヤフオクは1商品${MAX_IMAGES}枚までです（今 ${have}枚。足せるのはあと ${Math.max(0, MAX_IMAGES - have)}枚）`);
     if (!folderId) {
       folderId = await createFolder(`${no}_${String(r[COL.NAME - 1] || '').replace(/[\\/]/g, '_')}`, need('folderId'));
     }
