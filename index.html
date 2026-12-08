@@ -204,10 +204,9 @@
   <section id="viewSettings" class="hidden">
     <div class="card">
       <h2>写真</h2>
-      <div class="toggle"><input type="checkbox" id="cAutoEdit" onchange="saveSettings()"><label for="cAutoEdit">撮った写真を自動で加工する（背景を白に・商品を真ん中に・正方形・少し明るく）</label></div>
-      <div class="toggle"><input type="checkbox" id="cEditFirst" onchange="saveSettings()"><label for="cEditFirst">加工するのは1枚目（表紙）だけにする（速い・2枚目からは実物のまま）</label></div>
-      <p class="hint">背景を消すのはこの端末の中だけで行います（写真をよそに送りません）。最初の1回だけ部品の読み込み（約40MB）に時間がかかります。寄りの写真など背景を消せないものは、元の写真のまま保存します。</p>
-      <div class="toggle"><input type="checkbox" id="cEnhance" onchange="saveSettings()"><label for="cEnhance">写真を少し明るく・くっきりしてから保存する</label></div>
+      <div class="toggle"><input type="checkbox" id="cAutoEdit" onchange="saveSettings()"><label for="cAutoEdit">撮った写真を自動で整える（明るさ・メリハリ・色かぶり・くっきり。背景や構図はそのまま）</label></div>
+      <p class="hint">この端末の中で整えます（写真をよそに送りません）。1枚1秒ほどです。</p>
+      <div class="toggle hidden"><input type="checkbox" id="cEnhance" onchange="saveSettings()"><label for="cEnhance">写真を少し明るく・くっきりしてから保存する</label></div>
       <p class="hint">つなぎ先（スプレッドシート・写真フォルダ・ログイン）はツールに組み込み済みです。Gemini APIキーはパスワードで暗号化してツールに組み込んであり、パスワードを入れたときに元に戻します。</p>
     </div>
     <div class="card">
@@ -453,10 +452,10 @@ async function login() {
   try { await API.signIn(); showMsg(''); loginState(); await loadAll(); }
   catch (e) { showMsg(errText(e)); }
 }
-function fillSettings() { $('cEnhance').checked = !!API.cfg().enhance; $('cAutoEdit').checked = API.cfg().autoEdit !== false; $('cEditFirst').checked = API.cfg().editFirstOnly === true; }
+function fillSettings() { $('cEnhance').checked = !!API.cfg().enhance; $('cAutoEdit').checked = API.cfg().autoEdit !== false; }
 function idFrom(v, re) { v = String(v || '').trim(); const m = v.match(re); return m ? m[1] : v; }
 async function saveSettings() {
-  const c = API.cfg(); c.enhance = $('cEnhance').checked; c.autoEdit = $('cAutoEdit').checked; c.editFirstOnly = $('cEditFirst').checked; API.saveCfg(c);
+  const c = API.cfg(); c.enhance = $('cEnhance').checked; c.autoEdit = $('cAutoEdit').checked; API.saveCfg(c);
   toast('保存しました');
 }
 async function prepareSheets() {
@@ -545,7 +544,7 @@ async function resizeAll(files, onStep) {
   const auto = API.cfg().autoEdit !== false;
   for (let i = 0; i < files.length; i++) {
     let im = null;
-    if (auto && (API.cfg().editFirstOnly !== true || i === 0)) {
+    if (auto) {
       if (onStep) onStep(`写真を加工中 ${i + 1}/${files.length}`);
       try { im = await autoEditImage(files[i], i); } catch (e) { console.warn('自動加工できず元の写真を使う', e); }
     }
@@ -554,85 +553,61 @@ async function resizeAll(files, onStep) {
   return out;
 }
 
-// ===== 写真の自動加工：背景を消す → 白背景の正方形の真ん中に置く → 少し明るく・うっすら影 =====
-// 背景を消す部品（@imgly/background-removal・ブラウザの中だけで動く・AGPL）は最初の1回だけ読み込む（約40MB・以後はブラウザに残る）
-let _bgLib = null;
-function bgLib() {
-  if (!_bgLib) _bgLib = import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm').catch(e => { _bgLib = null; throw e; });
-  return _bgLib;
-}
+// ===== 写真の自動加工：明るさ・メリハリ・色かぶり・くっきり（背景や構図はそのまま・控えめに） =====
 function loadImg(src) {
   return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('画像を読めません')); im.src = src; });
 }
 async function autoEditImage(file, index) {
-  // 1) 速さのため、まず長い辺 1600 に縮める
-  const srcUrl = URL.createObjectURL(file);
-  const src = await loadImg(srcUrl); URL.revokeObjectURL(srcUrl);
+  const url = URL.createObjectURL(file);
+  const src = await loadImg(url); URL.revokeObjectURL(url);
   const s = Math.min(1, 1600 / Math.max(src.width, src.height));
   const w = Math.round(src.width * s), h = Math.round(src.height * s);
-  const c0 = document.createElement('canvas'); c0.width = w; c0.height = h;
-  c0.getContext('2d').drawImage(src, 0, 0, w, h);
-  const small = await new Promise(r => c0.toBlob(r, 'image/jpeg', 0.92));
-  // 2) 背景を消す
-  const lib = await bgLib();
-  const remove = lib.removeBackground || lib.default;
-  const cut = await remove(small, { model: 'isnet_quint8', device: navigator.gpu ? 'gpu' : 'cpu', output: { format: 'image/png' } });
-  const cutUrl = URL.createObjectURL(cut);
-  const fg = await loadImg(cutUrl); URL.revokeObjectURL(cutUrl);
-  // 3) 残りかす（机の木目などの小さな点・半分透けた部分）を消して、商品の範囲を探す
-  const cm = document.createElement('canvas'); cm.width = fg.width; cm.height = fg.height;
-  const mctx = cm.getContext('2d'); mctx.drawImage(fg, 0, 0);
-  const W = cm.width, H = cm.height, idata = mctx.getImageData(0, 0, W, H), a = idata.data;
-  // 4分の1の大きさで「かたまり」を数える
-  const G = 4, gw = Math.ceil(W / G), gh = Math.ceil(H / G), grid = new Uint8Array(gw * gh), lab = new Int32Array(gw * gh);
-  for (let y = 0; y < H; y += G) for (let x = 0; x < W; x += G) if (a[(y * W + x) * 4 + 3] >= 128) grid[(y / G) * gw + (x / G)] = 1;
-  const sizes = [0]; let nLab = 0; const stack = [];
-  for (let i = 0; i < grid.length; i++) {
-    if (!grid[i] || lab[i]) continue;
-    nLab++; let size = 0; stack.push(i); lab[i] = nLab;
-    while (stack.length) {
-      const j = stack.pop(); size++;
-      const jx = j % gw, jy = (j / gw) | 0;
-      for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,-1],[1,-1],[-1,1]]) {
-        const nx = jx + dx, ny = jy + dy; if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue;
-        const k = ny * gw + nx; if (grid[k] && !lab[k]) { lab[k] = nLab; stack.push(k); }
-      }
-    }
-    sizes.push(size);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(src, 0, 0, w, h);
+  const img = ctx.getImageData(0, 0, w, h), d = img.data, N = w * h;
+  // 1) 明るさの分布と色の平均を調べる
+  const hist = new Uint32Array(256); let sr = 0, sg = 0, sb = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    sr += d[i]; sg += d[i + 1]; sb += d[i + 2];
+    hist[(d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++;
   }
-  const biggest = Math.max(0, ...sizes);
-  if (!biggest) return null;
-  const keep = sizes.map(sz => sz >= biggest * 0.02);   // 一番大きいかたまりの2%以上（取っ手・付属品）は残す
-  let x0 = W, y0 = H, x1 = -1, y1 = -1, n = 0;
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const p = (y * W + x) * 4, g = ((y / G) | 0) * gw + ((x / G) | 0);
-    // 近くのかたまりが残す対象でなければ消す（ふちを削りすぎないよう周りも見る）
-    let ok = false;
-    for (let oy = -1; oy <= 1 && !ok; oy++) for (let ox = -1; ox <= 1 && !ok; ox++) {
-      const gx = ((x / G) | 0) + ox, gy = ((y / G) | 0) + oy;
-      if (gx >= 0 && gy >= 0 && gx < gw && gy < gh) { const L = lab[gy * gw + gx]; if (L && keep[L]) ok = true; }
+  const pct = q => { let acc = 0; for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= N * q) return v; } return 255; };
+  const lo = Math.min(pct(0.005), 40), hi = Math.max(pct(0.995), 190);
+  // 2) 色かぶり：全体の平均を灰色に少しだけ近づける（3割だけ・行き過ぎない範囲）
+  const avg = (sr + sg + sb) / (3 * N);
+  const gain = [sr, sg, sb].map(t => { const g = avg / (t / N || 1); return Math.min(1.08, Math.max(0.93, 1 + (g - 1) * 0.3)); });
+  // 3) 明るさ：伸ばしたあとの平均が暗ければ、少し持ち上げる
+  let mean = 0; for (let v = 0; v < 256; v++) mean += hist[v] * v; mean /= N;
+  const stretched = (mean - lo) * 255 / Math.max(1, hi - lo);
+  const gamma = stretched < 125 ? Math.max(0.78, Math.log(0.5) / Math.log(Math.max(0.05, stretched / 255))) : 1;
+  // 色ごとの変換表（伸ばす量は元と6:4で混ぜて控えめに）
+  const lut = [0, 1, 2].map(ch => {
+    const t = new Uint8ClampedArray(256);
+    for (let v = 0; v < 256; v++) {
+      let x = Math.min(255, v * gain[ch]);
+      const st = Math.min(255, Math.max(0, (x - lo) * 255 / Math.max(1, hi - lo)));
+      x = x * 0.4 + st * 0.6;
+      x = 255 * Math.pow(x / 255, gamma);
+      t[v] = x;
     }
-    if (!ok || a[p + 3] < 90) { a[p + 3] = 0; continue; }
-    if (a[p + 3] >= 128) { n++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    return t;
+  });
+  for (let i = 0; i < d.length; i += 4) { d[i] = lut[0][d[i]]; d[i + 1] = lut[1][d[i + 1]]; d[i + 2] = lut[2][d[i + 2]]; }
+  // 4) くっきり：まわりの平均との差を少し強める（アンシャープマスク・量 0.45）
+  const o = new Uint8ClampedArray(d);
+  const AMT = 0.45, row = w * 4;
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const p = y * row + x * 4;
+    for (let ch = 0; ch < 3; ch++) {
+      const q = p + ch;
+      const blur = (o[q - row - 4] + o[q - row] + o[q - row + 4] + o[q - 4] + o[q] + o[q + 4] + o[q + row - 4] + o[q + row] + o[q + row + 4]) / 9;
+      d[q] = o[q] + (o[q] - blur) * AMT;
+    }
   }
-  mctx.putImageData(idata, 0, 0);
-  const ratio = n / (W * H);
-  // 商品が見つからない・ほぼ画面いっぱい（寄りの写真・傷のアップなど）は加工しない
-  if (x1 < 0 || ratio < 0.02 || ratio > 0.92) return null;
-  const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
-  // 4) 白背景の正方形（1200）の真ん中に、余白をとって置く
-  const OUT = 1200, room = OUT * 0.8, k = Math.min(room / bw, room / bh, 2.5);
-  const dw = bw * k, dh = bh * k, dx = (OUT - dw) / 2, dy = (OUT - dh) / 2;
-  const c = document.createElement('canvas'); c.width = OUT; c.height = OUT;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, OUT, OUT);
-  ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,.13)'; ctx.shadowBlur = 28; ctx.shadowOffsetY = 14;
-  ctx.filter = 'brightness(1.04) contrast(1.05) saturate(1.04)';
-  ctx.drawImage(cm, x0, y0, bw, bh, dx, dy, dw, dh);
-  ctx.restore();
+  ctx.putImageData(img, 0, 0);
   const base = file.name.replace(/\.[^.]+$/, '').replace(/[\/]/g, '_');
-  return { name: String(index + 1).padStart(2, '0') + '_' + base + '.jpg', mime: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.9).split(',')[1] };
+  return { name: String(index + 1).padStart(2, '0') + '_' + base + '.jpg', mime: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.88).split(',')[1] };
 }
 
 function enqueue() {
