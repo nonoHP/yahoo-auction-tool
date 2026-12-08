@@ -127,6 +127,15 @@
   .msg { border-radius:12px; } .msg.info { background:#e5f0ff; color:#003e7a; }
   #toast { background:rgba(29,29,31,.9); }
   details summary { color:var(--main); }
+  .picker { position:fixed; inset:0; z-index:70; background:#f5f5f7; display:flex; flex-direction:column; }
+  .pickHead { padding:14px 16px; font-size:14px; font-weight:600; background:#fff; border-bottom:1px solid var(--line); }
+  .pickGrid { flex:1; overflow-y:auto; display:grid; grid-template-columns:repeat(3,1fr); gap:6px; padding:8px; align-content:start; }
+  .pickCell { position:relative; aspect-ratio:1; border-radius:10px; overflow:hidden; background:#ddd; cursor:pointer; }
+  .pickCell img { width:100%; height:100%; object-fit:cover; display:block; opacity:.55; }
+  .pickCell.on img { opacity:1; }
+  .pickCell.on { outline:3px solid var(--main); outline-offset:-3px; }
+  .pickNo { position:absolute; top:6px; left:6px; min-width:26px; height:26px; border-radius:13px; background:var(--main); color:#fff; font-weight:700; font-size:14px; display:flex; align-items:center; justify-content:center; padding:0 6px; }
+  .pickFoot { display:grid; grid-template-columns:auto auto 1fr; white-space:nowrap; gap:8px; padding:10px 12px calc(12px + env(safe-area-inset-bottom)); background:#fff; border-top:1px solid var(--line); }
   .subl { display:block; font-size:12px; font-weight:400; opacity:.8; margin-top:2px; }
   input[type=file] { font-size:13px; color:var(--sub); }
   input[type=file]::file-selector-button { border:0; border-radius:10px; background:#e8e8ed; color:var(--text); padding:8px 12px; margin-right:10px; font-size:13px; cursor:pointer; }
@@ -364,6 +373,7 @@ let STATE = {
 };
 let PHOTOS = [];
 // ヤフオクの画像の決まり（公式ヘルプ 2026-12-08 確認）：1枚5MBまで・JPEG・1商品10枚まで・長い辺1200pxを超えると縮小される
+// 撮る・保存するのは何枚でもよい（説明用）。出品で送るときに10枚まで・順番つきで選ぶ
 const YAHOO = { MAX_PHOTOS: 10, MAX_SIDE: 1200, MAX_BYTES: 5 * 1024 * 1024 };
 /** JPEG にして、5MB を超えるなら画質を下げて収める */
 function toJpeg(canvas, quality) {
@@ -513,7 +523,6 @@ function renderTplChips() {
 
 $('photos').addEventListener('change', (ev) => {
   PHOTOS = Array.from(ev.target.files || []);
-  if (PHOTOS.length > YAHOO.MAX_PHOTOS) { toast(`ヤフオクは1商品${YAHOO.MAX_PHOTOS}枚までなので、最初の${YAHOO.MAX_PHOTOS}枚を使います`); PHOTOS = PHOTOS.slice(0, YAHOO.MAX_PHOTOS); }
   const pv = $('photoPreview');
   pv.innerHTML = '';
   PHOTOS.slice(0, 12).forEach(f => {
@@ -690,7 +699,7 @@ function camStopStream() {
   CAM.stream = null;
 }
 function renderCam() {
-  $('camInfo').textContent = `${CAM.done + 1}品目・${CAM.shots.length}/${YAHOO.MAX_PHOTOS}枚` + (CAM.done ? `（保存済み ${CAM.done}品）` : '');
+  $('camInfo').textContent = `${CAM.done + 1}品目・${CAM.shots.length}枚` + (CAM.done ? `（保存済み ${CAM.done}品）` : '');
   renderChips('camCond', STATE.conditions, CAM.cond, c => { CAM.cond = (CAM.cond === c ? '' : c); renderCam(); });
   const box = $('camShots'); box.innerHTML = '';
   CAM.shots.forEach(s => { const img = document.createElement('img'); img.src = s.url; box.appendChild(img); });
@@ -699,7 +708,6 @@ function renderCam() {
 function camShoot() {
   const v = $('camVideo');
   if (!CAM.stream || !v.videoWidth) { toast('カメラの準備中です'); return; }
-  if (CAM.shots.length >= YAHOO.MAX_PHOTOS) { toast(`ヤフオクは1商品${YAHOO.MAX_PHOTOS}枚までです。「保存して次へ」を押してください`); return; }
   const c = document.createElement('canvas');
   c.width = v.videoWidth; c.height = v.videoHeight;
   c.getContext('2d').drawImage(v, 0, 0);
@@ -1064,12 +1072,53 @@ async function sharePhotos(no) {
     try { SHARE[no] = await call('apiGetPhotoFiles', no); } catch (e) { busy(''); showMsg(errText(e)); return; }
     busy('');
   }
-  try {
-    await navigator.share({ files: SHARE[no] });
-  } catch (e) {
-    if (e.name === 'NotAllowedError') toast('準備できました。もう一度「写真を送る」を押してください');
-    else if (e.name !== 'AbortError') showMsg(errText(e));
+  openPicker(no);
+}
+// 出品に使う写真を、タップした順に10枚まで選ぶ（選んだものは商品ごとに覚える）
+function openPicker(no) {
+  const files = SHARE[no];
+  const key = 'yahooTool.pick.' + no;
+  let order = null; try { order = JSON.parse(localStorage.getItem(key)); } catch (e) {}
+  if (!Array.isArray(order)) order = files.slice(0, YAHOO.MAX_PHOTOS).map((_, i) => i);
+  order = order.filter(i => i < files.length);
+  if (!files._urls) files._urls = files.map(f => URL.createObjectURL(f));
+  const ov = document.createElement('div'); ov.className = 'picker';
+  const head = document.createElement('div'); head.className = 'pickHead';
+  const grid = document.createElement('div'); grid.className = 'pickGrid';
+  const foot = document.createElement('div'); foot.className = 'pickFoot';
+  const bClear = document.createElement('button'); bClear.className = 'btn'; bClear.textContent = '全部外す';
+  const bClose = document.createElement('button'); bClose.className = 'btn'; bClose.textContent = '閉じる';
+  const bSend = document.createElement('button'); bSend.className = 'btn main';
+  foot.append(bClear, bClose, bSend);
+  ov.append(head, grid, foot); document.body.appendChild(ov);
+  function draw() {
+    head.textContent = `${no}　出品に使う写真をタップした順に選ぶ（${order.length}/${YAHOO.MAX_PHOTOS}枚・全${files.length}枚）`;
+    bSend.textContent = `この順で送る ${order.length}枚`; bSend.disabled = !order.length;
+    grid.innerHTML = '';
+    files._urls.forEach((u, i) => {
+      const cell = document.createElement('div'); cell.className = 'pickCell';
+      const img = document.createElement('img'); img.src = u;
+      const k = order.indexOf(i);
+      if (k >= 0) { cell.classList.add('on'); const n = document.createElement('span'); n.className = 'pickNo'; n.textContent = k + 1; cell.appendChild(n); }
+      cell.prepend(img);
+      cell.onclick = () => {
+        const j = order.indexOf(i);
+        if (j >= 0) order.splice(j, 1);
+        else if (order.length >= YAHOO.MAX_PHOTOS) { toast(`ヤフオクは${YAHOO.MAX_PHOTOS}枚までです。外してから選んでください`); return; }
+        else order.push(i);
+        localStorage.setItem(key, JSON.stringify(order)); draw();
+      };
+      grid.appendChild(cell);
+    });
   }
+  bClear.onclick = () => { order = []; localStorage.setItem(key, '[]'); draw(); };
+  bClose.onclick = () => ov.remove();
+  bSend.onclick = async () => {
+    const pick = order.map((i, k) => new File([files[i]], `${String(k + 1).padStart(2, '0')}_${no}.jpg`, { type: files[i].type || 'image/jpeg' }));
+    try { await navigator.share({ files: pick }); ov.remove(); }
+    catch (e) { if (e.name !== 'AbortError') showMsg(errText(e)); }
+  };
+  draw();
 }
 async function quickListed(no) {
   busy('記録しています...');
