@@ -46,7 +46,8 @@
   // 「設定」シートの初期値（シートで書きかえれば、コードを触らずに変えられる）
   const DEFAULT_SETTINGS = [
     ['返品可の初期値', 'FALSE', 'TRUE にすると、新しく登録する商品はすべて返品可（1件ずつは詳細画面で直せる）'],
-    ['モデル名', 'gemini-4-hydrogen', 'Geminiのモデル名（無料枠で使える。12/9 に hydrogen にした。軽くするなら gemini-3.8-flash・gemini-3.5-flash-lite）'],
+    ['モデル名', 'gemini-3.5-flash-lite', 'Geminiのモデル名（無料枠。12/9 に本物の写真5件で hydrogen・3.8-flash と比べ、正しさは同じで一番速く、混雑で止まらなかった）'],
+    ['予備のモデル', 'gemini-3.1-flash-lite', 'モデル名のほうが混雑（503）や回数の上限（429）で止まったら、こちらで続ける（無料枠の上限はモデルごと）。空なら使わない'],
     ['AIの考える量', 'low', 'Gemini の thinkingLevel（low / medium / high。空なら送らない。hydrogen は既定だと1回1分かかるので low）'],
     ['タイトル上限', '65', 'ヤフオクのタイトル上限（文字）'],
     ['発送について',
@@ -292,6 +293,7 @@
     _settingsCache = {
       model: map['モデル名'],
       thinking: String(map['AIの考える量'] || '').trim().toLowerCase(),
+      fallbackModel: String(map['予備のモデル'] || '').trim(),
       titleMax: Number(map['タイトル上限']) || 65,
       shipping: map['発送について'],
       returnOk: map['返品可の文'],
@@ -400,48 +402,51 @@
     return parts;
   }
 
-  /** Gemini を呼ぶ。混雑（429/5xx）は少し待って最大3回。エラーは原文つきで投げる */
+  /** Gemini を呼ぶ。混雑（429/5xx）は少し待ってやり直し、2回続けば予備のモデルに切り替える。エラーは原文つきで投げる */
   async function callGemini(parts, asJson, extra) {
     const key = need('geminiKey');
     const st = await getSettings();
-    const model = st.model;
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const models = [st.model].concat(st.fallbackModel && st.fallbackModel !== st.model ? [st.fallbackModel] : []);
     const payload = Object.assign({ contents: [{ role: 'user', parts: parts }] }, extra || {});
     if (asJson) payload.generationConfig = { responseMimeType: 'application/json' };
     // 考える量（モデルが対応していなければ、付けずにやり直す）
     if (st.thinking) payload.generationConfig = Object.assign(payload.generationConfig || {}, { thinkingConfig: { thinkingLevel: st.thinking } });
     let lastErr = '';
-    for (let attempt = 0; attempt < 3; attempt++) {
-      let res;
-      try {
-        res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(payload) });
-      } catch (e) {
-        lastErr = 'Gemini に接続できません：' + e.message;
-        await sleep(3000 * (attempt + 1));
-        continue;
+    for (let mi = 0; mi < models.length; mi++) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(models[mi])}:generateContent`;
+      const tries = mi === models.length - 1 ? 3 : 2;
+      for (let attempt = 0; attempt < tries; attempt++) {
+        let res;
+        try {
+          res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(payload) });
+        } catch (e) {
+          lastErr = 'Gemini に接続できません：' + e.message;
+          await sleep(3000 * (attempt + 1));
+          continue;
+        }
+        const body = await res.text();
+        if (res.status === 429 || res.status >= 500) {
+          lastErr = `Gemini ${res.status}（${models[mi]}）: ${apiMessage(body)}`;
+          if (attempt < tries - 1) await sleep(4000 * (attempt + 1));
+          continue;
+        }
+        if (res.status === 400 && payload.generationConfig && payload.generationConfig.thinkingConfig && /thinking/i.test(apiMessage(body))) {
+          delete payload.generationConfig.thinkingConfig;
+          attempt--;
+          continue;
+        }
+        if (res.status !== 200) throw new Error(`Gemini ${res.status}: ${apiMessage(body)}`);
+        const data = JSON.parse(body);
+        const cand = data.candidates && data.candidates[0];
+        const text = cand && cand.content && cand.content.parts ? cand.content.parts.map(p => p.text || '').join('') : '';
+        if (!text) {
+          const why = (cand && cand.finishReason) || (data.promptFeedback && data.promptFeedback.blockReason) || '理由不明';
+          throw new Error(`Geminiの返事が空でした（${why}）`);
+        }
+        return asJson ? parseJsonLoose(text) : text.trim();
       }
-      const body = await res.text();
-      if (res.status === 429 || res.status >= 500) {
-        lastErr = `Gemini ${res.status}: ${apiMessage(body)}`;
-        await sleep(5000 * (attempt + 1));
-        continue;
-      }
-      if (res.status === 400 && payload.generationConfig && payload.generationConfig.thinkingConfig && /thinking/i.test(apiMessage(body))) {
-        delete payload.generationConfig.thinkingConfig;
-        attempt--;
-        continue;
-      }
-      if (res.status !== 200) throw new Error(`Gemini ${res.status}: ${apiMessage(body)}`);
-      const data = JSON.parse(body);
-      const cand = data.candidates && data.candidates[0];
-      const text = cand && cand.content && cand.content.parts ? cand.content.parts.map(p => p.text || '').join('') : '';
-      if (!text) {
-        const why = (cand && cand.finishReason) || (data.promptFeedback && data.promptFeedback.blockReason) || '理由不明';
-        throw new Error(`Geminiの返事が空でした（${why}）`);
-      }
-      return asJson ? parseJsonLoose(text) : text.trim();
     }
-    throw new Error(lastErr + '（3回試して失敗）');
+    throw new Error(lastErr + (models.length > 1 ? '（予備のモデルでも失敗）' : '（3回試して失敗）'));
   }
 
   function apiMessage(body) {

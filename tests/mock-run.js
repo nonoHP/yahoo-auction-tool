@@ -259,6 +259,16 @@ const ok = (label) => console.log('OK  ' + label);
   global.fetch = realFetch;
   ok('Gemini のエラーは原文つき・行は増えない・ログに残る');
 
+  // 混雑：メインのモデルが 503 なら予備のモデルで続ける
+  const hits = [];
+  global.fetch = async (url, opts) => { if (url.includes('generativelanguage')) hits.push(url.split('/models/')[1].split(':')[0]);
+    return url.includes('gemini-3.5-flash-lite:') ? res(503, { error: { message: 'high demand' } }) : realFetch(url, opts); };
+  it = await API.apiRefine('G0002', 'もっと短く', '');
+  assert.strictEqual(it.title, '【美品】テック★モニター★PM-15');
+  assert.deepStrictEqual(hits, ['gemini-3.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'], '2回失敗したら予備へ: ' + hits);
+  global.fetch = realFetch;
+  ok('混雑したら予備のモデル（3.1-flash-lite）で続ける');
+
   // ログイン切れ（401）は LOGIN として返す
   global.fetch = async (url, opts) => url.includes('sheets.googleapis') ? res(401, {}) : realFetch(url, opts);
   let called = false; API.onLoginNeeded = () => { called = true; };
