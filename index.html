@@ -12,6 +12,7 @@
 <meta name="apple-mobile-web-app-title" content="出品ツール">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/encoding-japanese/2.2.0/encoding.min.js"></script>
 <script src="api.js"></script>
 <style>
   :root { --main:#e5004f; --bg:#f6f6f8; --line:#ddd; --text:#222; --sub:#777; --ok:#1a8f3c; --warn:#d33; }
@@ -295,6 +296,8 @@
       <select id="fYCond" onchange="listingDirty()"></select>
       <label class="lb">カテゴリ（AIの案。ヤフオクで正しいか確かめてください）</label>
       <div class="copyline"><input type="text" id="fCategory" oninput="listingDirty()"><button class="btn sm" onclick="copyField('fCategory','カテゴリ')">コピー</button></div>
+      <label class="lb">カテゴリID（オークタウン用の数字。同じカテゴリの商品に入れたことがあれば自動で使う）</label>
+      <div class="copyline"><input type="text" id="fCatId" inputmode="numeric" placeholder="例：2084005412" oninput="listingDirty()"><button class="btn sm" onclick="findCatId()">調べる</button></div>
       <div class="grid2">
         <div><label class="lb">開始価格（円）</label><input type="number" id="fStart" oninput="listingDirty()"></div>
         <div><label class="lb">即決価格（円）</label><input type="number" id="fBuy" oninput="listingDirty()"></div>
@@ -832,7 +835,8 @@ function renderList() {
   const items = STATE.items.filter(it =>
     (STATE.filter === 'すべて' || (STATE.filter === '出品待ち' ? it.status === '生成済' : STATE.filter === '要対応' ? needsAction(it) : STATE.filter === '発送待ち' ? waitingShip(it) : it.status === STATE.filter)) &&
     (!q || (it.no + ' ' + it.name + ' ' + it.model + ' ' + it.title).toLowerCase().includes(q)));
-  if (!items.length) { box.innerHTML = '<p style="color:#777">該当する商品はありません。</p>'; return; }
+  if (STATE.filter === '出品待ち' && (items.length || ZIPPED.length)) box.appendChild(auctownCard(items.length));
+  if (!items.length) { box.insertAdjacentHTML('beforeend', '<p style="color:#777">該当する商品はありません。</p>'); return; }
   items.forEach(it => {
     const c = document.createElement('div'); c.className = 'card item';
     const top = document.createElement('div'); top.className = 'top';
@@ -933,6 +937,7 @@ function openDetail(item, keepPhotos) {
   // 出品の項目
   fillSelect($('fYCond'), STATE.yahooConditions, item.yahooCondition, '（未選択）');
   $('fCategory').value = item.category;
+  $('fCatId').value = item.catId || '';
   $('fStart').value = item.startPrice; $('fBuy').value = item.buyPrice; $('fDuration').value = item.duration;
   fillSelect($('fShipDays'), STATE.shipDaysOptions, item.shipDays, '（未選択）');
   $('btnSaveListing').classList.add('hidden');
@@ -1125,6 +1130,89 @@ async function quickListed(no) {
   try { await call('apiMarkListed', no, true); delete SHARE[no]; await refreshList(); toast(no + ' を出品済にしました'); } catch (e) { showMsg(errText(e)); }
   busy('');
 }
+// ---------- オークタウン（無料の「CSV一括登録」）用の ZIP ----------
+// 出品待ちをまとめて「CSV（Shift_JIS）＋写真」の ZIP にする。写真は「② 写真を送る」で選んだ順（選んでいなければ先頭10枚）
+let ZIPPED = [];
+const AUCTOWN_ZIP_MAX = 28 * 1024 * 1024; // 無料プランは1回30MBまで
+function auctownCard(n) {
+  const c = document.createElement('div'); c.className = 'card';
+  const h = document.createElement('h2'); h.textContent = 'オークタウンでまとめて出品（無料）';
+  const p = document.createElement('div'); p.className = 'hint';
+  p.textContent = 'ZIP をオークタウンの「一括商品登録」に上げると「出品予定商品リスト」に入ります。そこで選んで出品してください。';
+  const bar = document.createElement('div'); bar.className = 'row'; bar.style.marginTop = '8px';
+  if (n) { const b = document.createElement('button'); b.className = 'btn main'; b.textContent = `出品待ち ${n}件を ZIP にする`; b.onclick = makeAuctownZip; bar.appendChild(b); }
+  if (ZIPPED.length) { const b = document.createElement('button'); b.className = 'btn'; b.textContent = `ZIP に入れた ${ZIPPED.length}件を出品済にする`; b.onclick = markZippedListed; bar.appendChild(b); }
+  const a = document.createElement('a'); a.href = 'https://auctown.jp/'; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'オークタウンを開く'; a.style.marginLeft = '8px';
+  bar.appendChild(a);
+  c.append(h, p, bar);
+  return c;
+}
+function catIdFromOthers(it) {
+  if (it.catId || !it.category) return it.catId || '';
+  const o = STATE.items.find(x => x.catId && x.category === it.category);
+  return o ? o.catId : '';
+}
+function findCatId() {
+  const cat = $('fCategory').value.trim();
+  const word = (cat.split('>').pop() || '').trim() || (STATE.current && STATE.current.name) || '';
+  window.open('https://auctions.yahoo.co.jp/search/search?p=' + encodeURIComponent(word), '_blank', 'noopener');
+  toast('検索結果のカテゴリを押すと、アドレスの /category/list/ の後ろの数字がカテゴリIDです');
+}
+function pickedPhotos(no, files) {
+  let order = null; try { order = JSON.parse(localStorage.getItem('yahooTool.pick.' + no)); } catch (e) {}
+  if (!Array.isArray(order) || !order.length) order = files.slice(0, YAHOO.MAX_PHOTOS).map((_, i) => i);
+  return order.filter(i => i < files.length).slice(0, YAHOO.MAX_PHOTOS).map(i => files[i]);
+}
+async function makeAuctownZip() {
+  if (!window.Encoding || !window.JSZip) { showMsg('部品を読み込めませんでした。ページを読み込み直してください'); return; }
+  const list = STATE.items.filter(it => it.status === '生成済');
+  const s = await API.getSettings();
+  const ok = [], ng = [];
+  try {
+    for (let i = 0; i < list.length; i++) {
+      busy(`ZIP を作っています（${i + 1}/${list.length}）${list[i].no}...`);
+      const it = await call('apiGetItem', list[i].no);
+      if (!it.catId) it.catId = catIdFromOthers(it);
+      const probs = API.auctownProblems(it, s);
+      if (probs.length) { ng.push(`${it.no}：${probs.join('・')}`); continue; }
+      if (!SHARE[it.no]) SHARE[it.no] = await call('apiGetPhotoFiles', it.no);
+      const files = pickedPhotos(it.no, SHARE[it.no]);
+      it.photos = files.map((_, k) => `${it.no}_${String(k + 1).padStart(2, '0')}.jpg`);
+      it.files = files;
+      it.size = files.reduce((a, f) => a + f.size, 0);
+      ok.push(it);
+    }
+    if (!ok.length) { busy(''); showMsg('ZIP にできる商品がありませんでした。\n' + ng.join('\n')); return; }
+    // 30MB を超えないように分ける
+    const groups = [[]]; let size = 0;
+    ok.forEach(it => { if (size + it.size > AUCTOWN_ZIP_MAX && groups[groups.length - 1].length) { groups.push([]); size = 0; } groups[groups.length - 1].push(it); size += it.size; });
+    const d = new Date(), p2 = n => String(n).padStart(2, '0');
+    const stamp = `${String(d.getFullYear()).slice(2)}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}`;
+    for (let g = 0; g < groups.length; g++) {
+      busy(`ZIP をまとめています（${g + 1}/${groups.length}）...`);
+      const zip = new JSZip();
+      const csv = API.buildAuctownCsv(groups[g], s);
+      zip.file('auctown.csv', new Uint8Array(Encoding.convert(Encoding.stringToCode(csv), { to: 'SJIS', from: 'UNICODE' })));
+      groups[g].forEach(it => it.files.forEach((f, k) => zip.file(it.photos[k], f)));
+      const blob = await zip.generateAsync({ type: 'blob' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = `auctown_${stamp}${groups.length > 1 ? '_' + (g + 1) : ''}.zip`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }
+    ZIPPED = ok.map(it => it.no);
+    busy(''); renderList();
+    showMsg(`ZIP を${groups.length}個作りました（${ok.length}件）。` + (ng.length ? `\n入れられなかった商品（詳細画面で直してください）：\n${ng.join('\n')}` : ''));
+  } catch (e) { busy(''); showMsg(errText(e)); }
+}
+async function markZippedListed() {
+  const nos = ZIPPED.slice();
+  try {
+    for (let i = 0; i < nos.length; i++) { busy(`出品済にしています（${i + 1}/${nos.length}）...`); await call('apiMarkListed', nos[i], true); delete SHARE[nos[i]]; }
+    ZIPPED = []; await refreshList(); toast(`${nos.length}件を出品済にしました`);
+  } catch (e) { showMsg(errText(e)); }
+  busy('');
+}
 function copyAll() {
   copyText(listingText({
     title: $('dTitle').value, yahooCondition: $('fYCond').value, category: $('fCategory').value,
@@ -1155,7 +1243,7 @@ function saveFinal() {
 function saveListing() {
   const no = STATE.current.no;
   const f = { yahooCondition: $('fYCond').value, category: $('fCategory').value.trim(), startPrice: $('fStart').value,
-    buyPrice: $('fBuy').value, duration: $('fDuration').value, shipDays: $('fShipDays').value };
+    buyPrice: $('fBuy').value, duration: $('fDuration').value, shipDays: $('fShipDays').value, catId: $('fCatId').value.trim() };
   withItem('保存しています...', () => call('apiUpdateListing', no, f), '出品の項目を保存しました');
 }
 function generate(confirmFirst) {

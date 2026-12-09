@@ -30,14 +30,14 @@
     STATUS: 21, LISTED_AT: 22, SOLD_PRICE: 23, FOLDER_ID: 24, UPDATED: 25, NOTE: 26,
     Y_COND: 27, CATEGORY: 28, START_PRICE: 29, BUY_PRICE: 30, DURATION: 31, SHIP_DAYS: 32, TEMPLATE: 33,
     RELIST_COUNT: 34, RELIST_AT: 35, HISTORY: 36,
-    SOLD_AT: 37, DEAL: 38
+    SOLD_AT: 37, DEAL: 38, CAT_ID: 39
   };
-  const LAST_COL = COL.DEAL;
+  const LAST_COL = COL.CAT_ID;
   const DEALS = ['入金待ち', '入金済み', '発送済み', '取引完了'];
   const NEW_HEADERS = [
     'ステータス', '出品日', '落札額', '写真フォルダID', '更新日時', 'メモ・エラー',
     'ヤフオクの状態', 'カテゴリ（案）', '開始価格', '即決価格', '出品期間（日）', '発送までの日数', '説明文の型',
-    '再出品回数', '最終再出品日', '出品・価格の履歴', '落札日', '取引の状況'
+    '再出品回数', '最終再出品日', '出品・価格の履歴', '落札日', '取引の状況', 'カテゴリID'
   ];
   const STATUS = { ANALYZED: '解析済', GENERATED: '生成済', LISTED: '出品済', UNSOLD: '未落札', SOLD: '落札済', ERROR: 'エラー' };
   const CONDITIONS = ['新品・未開封', '新品・開封済み', '未使用', '未使用に近い', '中古・美品', '中古（やや傷・汚れ）', '傷・汚れあり', '全体的に状態が悪い', '動作未確認', 'ジャンク（部品取り）'];
@@ -64,7 +64,12 @@
     ['発送日数の選択肢', '1～2日,2～3日,3～7日', '「発送までの日数」の選択肢（カンマ区切り。ヤフオクの画面に合わせて直す）'],
     ['発送日数の初期値', '1～2日', '新しく登録した商品の発送までの日数'],
     ['再出品の値下げ率', '10', '再出品するときに提案する値下げ（％）。0なら値下げしない'],
-    ['売れにくい目安', '3', '再出品がこの回数以上になったら一覧で赤く表示']
+    ['売れにくい目安', '3', '再出品がこの回数以上になったら一覧で赤く表示'],
+    ['発送元の都道府県', '', 'オークタウンのCSVに入れる（例：東京都。「都道府県」まで書く）。空だとZIPを作れない'],
+    ['発送元の市区町村', '', 'オークタウンのCSVに入れる（空でもよい）'],
+    ['オークタウンの共通の列',
+      '個数=1\n終了時間=22\n送料負担=出品者\n代金支払い=先払い\nyahoo!簡単決済=はい\n送料固定=はい\nゆうパケット=はい\nゆうパック=はい',
+      'オークタウンのCSVに毎回入れる列。1行に「列名=値」。オークタウンでダウンロードしたひな形と違うときは、ここを直す']
   ];
 
   // 「説明文の型」シートの初期値：型名 / 使う商品 / 仕様に必ず書く項目 / 状態に必ず書く項目 / 追加の注意書き
@@ -295,7 +300,11 @@
       defaultShipDays: map['発送日数の初期値'],
       discountRate: Number(map['再出品の値下げ率']) || 0,
       hardToSell: Number(map['売れにくい目安']) || 3,
-      defaultReturn: isTrue(String(map['返品可の初期値']).trim())
+      defaultReturn: isTrue(String(map['返品可の初期値']).trim()),
+      shipFromPref: String(map['発送元の都道府県'] || '').trim(),
+      shipFromCity: String(map['発送元の市区町村'] || '').trim(),
+      auctownFixed: String(map['オークタウンの共通の列'] || '').split(/\r?\n/).map(l => l.split('=')).filter(a => a.length >= 2 && a[0].trim())
+        .map(a => [a[0].trim(), a.slice(1).join('=').trim()])
     };
     return _settingsCache;
   }
@@ -627,11 +636,11 @@ ${no}
 
   /** 一覧（新しい順） */
   async function apiListItems() {
-    // 一覧に要る列だけ読む（B〜D・O・S・U〜W・AC・AH〜AI）
+    // 一覧に要る列だけ読む（B〜D・O・S・U〜W・AB〜AC・AH〜AI・AK〜AM）
     const [bd, o, sCol, uw, ac, ahai, akal] = await batchGet([
       `${q(DB_SHEET)}!B${FIRST_ROW}:D`, `${q(DB_SHEET)}!O${FIRST_ROW}:O`, `${q(DB_SHEET)}!S${FIRST_ROW}:S`,
-      `${q(DB_SHEET)}!U${FIRST_ROW}:W`, `${q(DB_SHEET)}!AC${FIRST_ROW}:AC`, `${q(DB_SHEET)}!AH${FIRST_ROW}:AI`,
-      `${q(DB_SHEET)}!AK${FIRST_ROW}:AL`
+      `${q(DB_SHEET)}!U${FIRST_ROW}:W`, `${q(DB_SHEET)}!AB${FIRST_ROW}:AC`, `${q(DB_SHEET)}!AH${FIRST_ROW}:AI`,
+      `${q(DB_SHEET)}!AK${FIRST_ROW}:AM`
     ]);
     const items = [];
     for (let i = 0; i < bd.length; i++) {
@@ -647,7 +656,9 @@ ${no}
         status: u[0] ? String(u[0]) : (genTitle ? STATUS.GENERATED : STATUS.ANALYZED),
         title: title,
         len: [...title].length,
-        startPrice: numOrEmpty(toNum((ac[i] || [])[0])),
+        category: String((ac[i] || [])[0] || ''),
+        catId: String((akal[i] || [])[2] || ''),
+        startPrice: numOrEmpty(toNum((ac[i] || [])[1])),
         soldPrice: numOrEmpty(toNum(u[2])),
         relistCount: Number(toNum(h[0])) || 0,
         relistAt: String(h[1] || ''),
@@ -687,6 +698,7 @@ ${no}
       folderUrl: folderId ? `https://drive.google.com/drive/folders/${folderId}` : '',
       yahooCondition: String(r[COL.Y_COND - 1] || ''),
       category: String(r[COL.CATEGORY - 1] || ''),
+      catId: String(r[COL.CAT_ID - 1] || ''),
       startPrice: numOrEmpty(toNum(r[COL.START_PRICE - 1])),
       buyPrice: numOrEmpty(toNum(r[COL.BUY_PRICE - 1])),
       duration: numOrEmpty(toNum(r[COL.DURATION - 1])),
@@ -803,7 +815,8 @@ ${no}
     const row = await findRowByNo(no);
     await setCells(row, {
       [COL.Y_COND]: f.yahooCondition || '', [COL.CATEGORY]: f.category || '', [COL.START_PRICE]: toNum(f.startPrice),
-      [COL.BUY_PRICE]: toNum(f.buyPrice), [COL.DURATION]: toNum(f.duration), [COL.SHIP_DAYS]: f.shipDays || '', [COL.UPDATED]: nowText()
+      [COL.BUY_PRICE]: toNum(f.buyPrice), [COL.DURATION]: toNum(f.duration), [COL.SHIP_DAYS]: f.shipDays || '',
+      [COL.CAT_ID]: String(f.catId || '').replace(/[^0-9]/g, ''), [COL.UPDATED]: nowText()
     });
     return apiGetItem(no);
   }
@@ -1041,11 +1054,61 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
     });
   }
 
+  // ============================================================
+  // オークタウン（無料プランの「CSV一括登録」）用の CSV
+  // 決まりは公式の一括出品ガイド Ver.1.17：1行目が列名・半角カンマ／" ／' ／改行は使えない（改行は <br>）・Shift_JIS
+  // ============================================================
+  const AUCTOWN_COND = {
+    '新品・未開封': ['新品', ''], '新品・開封済み': ['新品', '開封済み'], '未使用': ['新品', '未使用品'],
+    '未使用に近い': ['未使用に近い', ''], '中古・美品': ['目立った傷や汚れなし', ''], '中古（やや傷・汚れ）': ['やや傷や汚れあり', ''],
+    '傷・汚れあり': ['傷や汚れあり', ''], '全体的に状態が悪い': ['全体的に状態が悪い', ''],
+    '動作未確認': ['やや傷や汚れあり', '動作未確認'], 'ジャンク（部品取り）': ['全体的に状態が悪い', 'ジャンク品（部品取り）']
+  };
+  function csvSafe(v) { return String(v === undefined || v === null ? '' : v).replace(/\r?\n/g, '<br>').replace(/,/g, '、').replace(/"/g, '”').replace(/'/g, '’').trim(); }
+  /** 1件ぶんの問題（空なら作れる） */
+  function auctownProblems(it, s) {
+    const p = [];
+    if (!String(it.title || '').trim()) p.push('タイトルがない');
+    if (!String(it.desc || '').trim()) p.push('説明文がない');
+    if (!/^\d+$/.test(String(it.catId || ''))) p.push('カテゴリIDがない');
+    if (!(Number(toNum(it.startPrice)) > 0)) p.push('開始価格がない');
+    if (!s.shipFromPref) p.push('「設定」シートの「発送元の都道府県」が空');
+    return p;
+  }
+  /** items = [{no,title,desc,catId,startPrice,buyPrice,duration,shipDays,yahooCondition,condition,returnable, photos:[ファイル名…]}] */
+  function buildAuctownCsv(items, s) {
+    const nImg = Math.max(1, ...items.map(it => (it.photos || []).length));
+    const fixed = s.auctownFixed || [];
+    const head = ['カテゴリ', 'タイトル', '説明', '開始価格', '即決価格', '開催期間'];
+    for (let i = 1; i <= nImg; i++) head.push('画像' + i);
+    head.push('商品発送元の都道府県', '商品発送元の市区町村', '商品の状態', '商品の状態備考', '返品の可否', '発送までの日数');
+    fixed.forEach(([k]) => { if (head.indexOf(k) < 0) head.push(k); });
+    const rows = items.map(it => {
+      const y = String(it.yahooCondition || '');
+      const byCond = AUCTOWN_COND[it.condition] || ['', ''];
+      const cond = y === '未使用' ? '新品' : (y || byCond[0] || 'やや傷や汚れあり');
+      const m = String(it.shipDays || s.defaultShipDays || '').match(/(\d+)\D+(\d+)/);
+      const v = {
+        'カテゴリ': it.catId, 'タイトル': [...csvSafe(it.title)].slice(0, s.titleMax || 65).join(''), '説明': csvSafe(it.desc),
+        '開始価格': toNum(it.startPrice), '即決価格': toNum(it.buyPrice),
+        '開催期間': Math.min(7, Math.max(2, Number(toNum(it.duration)) || Number(s.defaultDuration) || 7)),
+        '商品発送元の都道府県': s.shipFromPref, '商品発送元の市区町村': s.shipFromCity,
+        '商品の状態': cond, '商品の状態備考': csvSafe(byCond[1]), '返品の可否': it.returnable ? '返品可' : '返品不可',
+        '発送までの日数': m ? `${m[1]}日～${m[2]}日` : '1日～2日' // 〜(U+301C)は Shift_JIS で化けるので ～(U+FF5E)
+      };
+      (it.photos || []).forEach((f, i) => { v['画像' + (i + 1)] = f; });
+      fixed.forEach(([k, val]) => { if (!(k in v)) v[k] = val; });
+      return head.map(h => csvSafe(v[h]));
+    });
+    return [head].concat(rows).map(r => r.join(',')).join('\r\n') + '\r\n';
+  }
+
   const API = {
     unlockKey,
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, setupSheets: setupSheets, onLoginNeeded: null,
     apiInit, apiListItems, apiGetItem, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
     apiMarkListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiAddPhotos, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
+    getSettings, auctownProblems, buildAuctownCsv,
     _test: { colL, toNum, yen, folderName, parseJsonLoose, addHistoryText, isTrue }
   };
   window.API = API;
