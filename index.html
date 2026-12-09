@@ -53,7 +53,7 @@
   .item .no { font-weight:bold; }
   .item .t { color:var(--sub); font-size:13px; margin-top:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .badge { font-size:12px; padding:2px 8px; border-radius:999px; background:#eee; white-space:nowrap; }
-  .b-解析済 { background:#fff3cd; } .b-生成済 { background:#d7ecff; } .b-出品済 { background:#d9f5df; }
+  .b-解析済 { background:#fff3cd; } .b-生成済 { background:#d7ecff; } .b-出品OK { background:#ffe3f1; } .b-出品済 { background:#d9f5df; }
   .b-未落札 { background:#ffe0b2; } .b-落札済 { background:#c8e6c9; font-weight:bold; } .b-エラー { background:#fdd; color:var(--warn); }
   .hard { color:var(--warn); font-weight:bold; }
   .count { font-size:13px; color:var(--sub); text-align:right; }
@@ -122,7 +122,7 @@
   .item .no { color:var(--sub); font-weight:500; font-size:13px; }
   .item .t { font-size:13px; }
   .badge { background:#f2f2f7; color:var(--sub); font-weight:500; }
-  .b-解析済 { background:#fff4e0; color:#a05a00; } .b-生成済 { background:#e5f0ff; color:var(--main); } .b-出品済 { background:#e6f6ea; color:var(--ok); }
+  .b-解析済 { background:#fff4e0; color:#a05a00; } .b-生成済 { background:#e5f0ff; color:var(--main); } .b-出品OK { background:#fde8f3; color:#b0306f; } .b-出品済 { background:#e6f6ea; color:var(--ok); }
   .b-未落札 { background:#fff0e5; color:#b34700; } .b-落札済 { background:#e6f6ea; color:var(--ok); } .b-エラー { background:#ffe8ea; color:var(--warn); }
   .links a { color:var(--main); }
   .msg { border-radius:12px; } .msg.info { background:#e5f0ff; color:#003e7a; }
@@ -137,6 +137,11 @@
   .pickCell.on { outline:3px solid var(--main); outline-offset:-3px; }
   .pickNo { position:absolute; top:6px; left:6px; min-width:26px; height:26px; border-radius:13px; background:var(--main); color:#fff; font-weight:700; font-size:14px; display:flex; align-items:center; justify-content:center; padding:0 6px; }
   .pickFoot { display:grid; grid-template-columns:auto auto 1fr; white-space:nowrap; gap:8px; padding:10px 12px calc(12px + env(safe-area-inset-bottom)); background:#fff; border-top:1px solid var(--line); }
+  body.shoot nav { display:none; }
+  a.btn { text-decoration:none; display:inline-block; }
+  .homeRow { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 0; border-top:1px solid #eee; }
+  .homeRow:first-of-type { border-top:none; }
+  .homeRow b { font-size:20px; }
   .subl { display:block; font-size:12px; font-weight:400; opacity:.8; margin-top:2px; }
   input[type=file] { font-size:13px; color:var(--sub); }
   input[type=file]::file-selector-button { border:0; border-radius:10px; background:#e8e8ed; color:var(--text); padding:8px 12px; margin-right:10px; font-size:13px; cursor:pointer; }
@@ -152,9 +157,9 @@
   </div>
 </div>
 <header>
-  <h1>ヤフオク出品ツール <span class="row"><span id="queueBadge" class="hidden" onclick="showTab('new')"></span><button id="btnLogin" onclick="login()">Googleにログイン</button></span></h1>
+  <h1>ヤフオク出品ツール <span class="row"><span id="queueBadge" class="hidden" onclick="showTab(SHOOT ? 'new' : 'home')"></span><button id="btnLogin" onclick="login()">Googleにログイン</button></span></h1>
   <nav>
-    <button id="tabNew" class="on" onclick="showTab('new')">＋ 新規登録</button>
+    <button id="tabHome" class="on" onclick="showTab('home')">とりまとめ</button>
     <button id="tabList" onclick="showTab('list')">一覧</button>
     <button id="tabSettings" onclick="showTab('settings')">設定</button>
   </nav>
@@ -163,12 +168,42 @@
 <main>
   <div id="globalMsg"></div>
 
-  <!-- ===== 新規登録 ===== -->
-  <section id="viewNew">
+  <!-- ===== とりまとめ（iPad・パソコン） ===== -->
+  <section id="viewHome">
+    <div class="card">
+      <h2>① 整理（スマホで撮ったもの）</h2>
+      <div class="homeRow"><span>受付中（まだ出品文がない）</span><b id="hInbox">—</b></div>
+      <div class="homeRow"><span>エラー（下の一覧で「もう一度」）</span><b id="hInboxErr">—</b></div>
+      <button class="btn main wide" id="btnTidy" onclick="tidyNow()" style="margin-top:8px">整理を実行<span class="subl">AIが写真を読み取り、フォルダ・スプレッドシート・出品文を作ります（終わるまでこの画面を開いておく）</span></button>
+      <div id="homeQueue"></div>
+    </div>
+    <div class="card">
+      <h2>② 確認・修正 → ③ 出品</h2>
+      <div class="homeRow"><span>確認待ち（中身を見て直す →「出品OK」）</span><span class="row"><b id="hCheck">—</b><button class="btn sm" onclick="openFilter('確認待ち')">見る</button></span></div>
+      <div class="homeRow"><span>出品待ち（出品OK。オークタウンの ZIP にする）</span><span class="row"><b id="hReady">—</b><button class="btn sm" onclick="openFilter('出品待ち')">見る</button></span></div>
+      <div class="homeRow"><span>要対応（未落札・エラーなど）</span><span class="row"><b id="hAction">—</b><button class="btn sm" onclick="openFilter('要対応')">見る</button></span></div>
+    </div>
+    <div class="card">
+      <h2>スマホの撮影ページ</h2>
+      <p class="hint">スマホではこのページを開いて、写真とその場で分かること（状態・メモ）を入れて送るだけです。スマホのホーム画面に追加しておくと便利です。</p>
+      <div class="copyline" style="margin-top:8px"><input type="text" id="shootUrl" readonly><button class="btn sm" onclick="copyText($('shootUrl').value)">コピー</button></div>
+      <div class="row" style="margin-top:8px">
+        <a class="btn" id="shootLink" href="#shoot">撮影ページを開く</a>
+        <button class="btn" id="shootShare" onclick="navigator.share({ title: 'ヤフオク 撮影', url: $('shootUrl').value }).catch(() => {})">送る</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 撮影（スマホ） ===== -->
+  <section id="viewNew" class="hidden">
+    <div class="card hidden" id="shootHead">
+      <div class="row" style="justify-content:space-between"><b>📷 撮影ページ</b><a href="./" style="font-size:13px">とりまとめページへ</a></div>
+      <p class="hint">写真と状態・メモを入れて送るだけ。出品文はとりまとめページの「整理を実行」で作ります。</p>
+    </div>
     <div class="card hidden" id="queueCard">
-      <h2>登録の順番待ち</h2>
+      <h2 id="queueTitle">登録の順番待ち</h2>
       <div id="queueList"></div>
-      <p style="font-size:12px;color:#777;margin:8px 0 0">処理が終わるまで、この画面を閉じないでください。待っている間も次の商品を入力できます。</p>
+      <p id="queueHint" style="font-size:12px;color:#777;margin:8px 0 0">処理が終わるまで、この画面を閉じないでください。</p>
     </div>
 
     <div class="card">
@@ -199,7 +234,7 @@
         <input type="text" id="addUrl" placeholder="https://">
       </details>
     </div>
-    <button class="btn main wide" id="btnRegister" onclick="enqueue()">登録する<span class="subl">読み取りと出品文作りは順番に進みます</span></button>
+    <button class="btn main wide" id="btnRegister" onclick="enqueue()">送る<span class="subl">ドライブの「受付中」に入ります。出品文はとりまとめページで作ります</span></button>
   </section>
 
   <!-- ===== 一覧 ===== -->
@@ -275,6 +310,15 @@
         <button class="btn ok wide hidden" id="btnSave" onclick="saveFinal()" style="margin-top:8px">手直しを保存</button>
       </div>
     </div>
+    <div id="dAiArea" class="card">
+      <h2>AIで直す（指示を書いて押す）</h2>
+      <label class="lb">タイトルへの指示</label>
+      <input type="text" id="instTitle" placeholder="例：「純正品」と入れて">
+      <label class="lb">説明文への指示</label>
+      <textarea id="instDesc" rows="2" placeholder="例：本体は中古と書いて"></textarea>
+      <button class="btn wide" style="margin-top:8px" onclick="refine()">この指示で直す</button>
+      <button class="btn wide" style="margin-top:8px" onclick="generate(true)">最初から作り直す</button>
+    </div>
 
     <div class="card">
       <button class="btn main wide" onclick="copyAll()">AppTool 用にまとめてコピー（タイトル・説明文・状態・カテゴリ・価格）</button>
@@ -315,15 +359,6 @@
       <div class="history hidden" id="dHistory"></div>
     </div>
 
-    <div id="dAiArea" class="card">
-      <h2>AIで直す</h2>
-      <label class="lb">タイトルへの指示</label>
-      <input type="text" id="instTitle" placeholder="例：「純正品」と入れて">
-      <label class="lb">説明文への指示</label>
-      <textarea id="instDesc" rows="2" placeholder="例：本体は中古と書いて"></textarea>
-      <button class="btn wide" style="margin-top:8px" onclick="refine()">この指示で直す</button>
-      <button class="btn wide" style="margin-top:8px" onclick="generate(true)">最初から作り直す</button>
-    </div>
 
     <div class="card">
       <details>
@@ -373,7 +408,7 @@
 let STATE = {
   conditions: [], yahooConditions: [], shipDaysOptions: [], templates: [],
   titleMax: 65, discountRate: 0, hardToSell: 3,
-  items: [], filter: '出品待ち', cond: '', tpl: '自動', current: null, dirty: false, listingDirty: false
+  items: [], filter: '確認待ち', cond: '', tpl: '自動', current: null, dirty: false, listingDirty: false
 };
 let PHOTOS = [];
 // ヤフオクの画像の決まり（公式ヘルプ 2026-12-08 確認）：1枚5MBまで・JPEG・1商品10枚まで・長い辺1200pxを超えると縮小される
@@ -386,7 +421,6 @@ function toJpeg(canvas, quality) {
   return data;
 }
 let QUEUE = [];       // {id, label, files, payload, state:'待ち'|'処理中'|'完了'|'エラー', no, error}
-let queueRunning = false;
 let queueSeq = 0;
 
 // ---------- 共通 ----------
@@ -438,7 +472,26 @@ async function checkPass() {
     $('passGate').remove(); startApp();
   } else { $('passErr').textContent = 'パスワードが違います'; $('passInput').select(); }
 }
-function startApp() { API.onLoginNeeded = () => loginState(); fillSettings(); loadAll(); }
+// 撮影ページ（URL の末尾が #shoot）か、とりまとめページか
+const SHOOT = location.hash === '#shoot';
+window.addEventListener('hashchange', () => location.reload());
+function setupMode() {
+  document.body.classList.toggle('shoot', SHOOT);
+  $('shootHead').classList.toggle('hidden', !SHOOT);
+  const url = location.href.replace(/#.*$/, '') + '#shoot';
+  $('shootUrl').value = url;
+  if (!navigator.share) $('shootShare').classList.add('hidden');
+  if (SHOOT) {
+    document.title = 'ヤフオク 撮影';
+    $('queueTitle').textContent = '送ったもの';
+    $('queueHint').textContent = 'ドライブに上げ終わるまで、この画面を閉じないでください。';
+  } else {
+    $('homeQueue').appendChild($('queueCard')); // とりまとめでは、整理の進み具合を①の下に出す
+    $('queueCard').classList.remove('card');
+  }
+  showTab(SHOOT ? 'new' : 'home');
+}
+function startApp() { API.onLoginNeeded = () => loginState(); fillSettings(); setupMode(); loadAll(); }
 window.addEventListener('load', () => {
   if (localStorage.getItem('yahooTool.pass') === PASS_HASH && API.cfg().geminiKey) { $('passGate').remove(); startApp(); }
   else $('passInput').focus();
@@ -455,6 +508,7 @@ async function loadAll() {
     });
     renderCondChips(); renderTplChips(); renderStatusChips(); renderList();
     loginState();
+    renderHome();
     if (init.ready && init.loggedIn) startInboxWatch();
     if (!init.ready) { showTab('settings'); showMsg('はじめに「設定」でスプレッドシートID・写真の親フォルダID・GoogleのクライアントID・Gemini APIキーを入れてください。', 'info'); }
     else if (!init.loggedIn) showMsg('右上の「Googleにログイン」を押してください。', 'info');
@@ -493,12 +547,15 @@ window.addEventListener('beforeunload', (e) => {
 });
 
 function showTab(name) {
+  if (SHOOT && name !== 'new') { location.href = './'; return; }
+  $('viewHome').classList.toggle('hidden', name !== 'home');
   $('viewNew').classList.toggle('hidden', name !== 'new');
   $('viewList').classList.toggle('hidden', name !== 'list');
   $('viewDetail').classList.toggle('hidden', name !== 'detail');
   $('viewSettings').classList.toggle('hidden', name !== 'settings');
   $('tabSettings').classList.toggle('on', name === 'settings');
-  $('tabNew').classList.toggle('on', name === 'new');
+  $('tabHome').classList.toggle('on', name === 'home');
+  if (name === 'home') renderHome();
   $('tabList').classList.toggle('on', name === 'list' || name === 'detail');
   if (name === 'list') renderList();
   window.scrollTo(0, 0);
@@ -655,7 +712,7 @@ function enqueue() {
   ['memo', 'addUrl', 'startPrice', 'buyPrice'].forEach(id => $(id).value = '');
   ['returnable', 'smartphone'].forEach(id => $(id).checked = false);
   renderCondChips(); renderTplChips();
-  toast('登録の順番待ちに入れました。次の商品を入力できます');
+  toast('送ります。次の商品を入力できます');
 }
 
 /** 順番待ちに1件入れて、処理を始める（写真を選ぶ登録とカメラ撮影で共通） */
@@ -746,7 +803,7 @@ function camNext() {
   CAM.shots.forEach(s => URL.revokeObjectURL(s.url));
   CAM.shots = []; CAM.cond = ''; CAM.done++; $('camMemo').value = '';
   renderCam();
-  toast(`${CAM.done}品目を保存の順番待ちに入れました。次の商品をどうぞ`);
+  toast(`${CAM.done}品目を送ります。次の商品をどうぞ`);
   return true;
 }
 function camClose() {
@@ -757,7 +814,7 @@ function camClose() {
   camStopStream();
   $('camVideo').srcObject = null;
   $('cam').classList.add('hidden');
-  if (CAM.done) toast(`カメラで${CAM.done}品を保存の順番待ちに入れました`);
+  if (CAM.done) toast(`カメラで撮った${CAM.done}品を送ります`);
 }
 // 別のアプリに切りかえたらカメラを止め、戻ったら再開する
 document.addEventListener('visibilitychange', () => {
@@ -765,52 +822,54 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) camStopStream(); else camStart();
 });
 
-// スマホ（指で操作する小さい画面）か。スマホは撮って上げるだけ、パソコンは受付をまとめて処理する
-const IS_PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 820;
-let inboxRunning = false, inboxTimer = null;
+// 整理は同時に3件まで（1件40秒ほど。無料枠の1分あたりの回数に収まる）
+const QUEUE_CONC = 3;
+let queueActive = 0, inboxRunning = false, inboxTimer = null;
 
-async function runQueue() {
-  if (queueRunning) return;
-  queueRunning = true;
-  while (true) {
+function runQueue() {
+  while (queueActive < QUEUE_CONC) {
     const q = QUEUE.find(x => x.state === '待ち');
     if (!q) break;
-    q.state = '処理中'; renderQueue();
-    try {
-      if (q.inbox) {
-        // ドライブの受付から読み込む（スマホで撮ったもの、やり直し）
-        if (!(await call('apiClaimInbox', q.origId))) { q.state = 'ほかの端末で処理中'; renderQueue(); continue; }
-        q.step = '元の写真を読み込み中'; renderQueue();
-        q.files = await call('apiInboxFiles', q.origId);
-        if (!q.files.length) throw new Error('受付のフォルダに写真がありません');
-      } else if (!q.origId) {
-        // このブラウザで撮ったもの：まず元の写真と状態・メモを受付に上げる（ここで写真は安全）
-        q.step = '元の写真をドライブに保存中'; renderQueue();
-        q.origId = await call('apiSaveOriginals', q.files, q.payload);
-        if (IS_PHONE && !q.processHere) { q.state = '受付済'; q.files = null; renderQueue(); continue; }
-        if (!(await call('apiClaimInbox', q.origId))) { q.state = 'ほかの端末で処理中'; renderQueue(); continue; }
-      }
-      const images = await resizeAll(q.files, t => { q.step = t; renderQueue(); });
-      q.step = 'AIが読み取り・出品文を作成中'; renderQueue();
-      const item = await call('apiRegisterItem', Object.assign({}, q.payload, { images: images, originalsFolderId: q.origId }));
-      q.state = '完了'; q.no = item.no; q.name = item.name;
-      q.files = null; // メモリを空ける
-      await refreshList();
-    } catch (e) {
-      q.state = 'エラー'; q.error = errText(e);
-      if (q.origId) { try { await call('apiInboxError', q.origId, q.error); q.inboxErr = true; } catch (e2) {} }
-    }
-    renderQueue();
+    q.state = '処理中'; queueActive++; renderQueue();
+    processOne(q).finally(() => {
+      queueActive--; renderQueue(); runQueue();
+      if (!queueActive && !QUEUE.some(x => x.state === '待ち')) queueDone();
+    });
   }
-  queueRunning = false;
-  const done = QUEUE.filter(x => x.state === '完了').length;
-  if (done) toast('順番待ちの処理が終わりました');
-  if (IS_PHONE && QUEUE.some(x => x.state === '受付済')) toast('ドライブに上げました。パソコンでツールを開くと、出品文まで自動で作ります');
+}
+async function processOne(q) {
+  try {
+    if (q.inbox) {
+      // ドライブの受付から読み込む（スマホで撮ったもの、やり直し）
+      if (!(await call('apiClaimInbox', q.origId))) { q.state = 'ほかの端末で処理中'; return; }
+      q.step = '元の写真を読み込み中'; renderQueue();
+      q.files = await call('apiInboxFiles', q.origId);
+      if (!q.files.length) throw new Error('受付のフォルダに写真がありません');
+    } else if (!q.origId) {
+      // 撮影ページ：元の写真と状態・メモを受付に上げて終わり（出品文はとりまとめページの「整理を実行」で作る）
+      q.step = 'ドライブに送っています'; renderQueue();
+      q.origId = await call('apiSaveOriginals', q.files, q.payload);
+      q.state = '送信済'; q.files = null; return;
+    }
+    const images = await resizeAll(q.files, t => { q.step = t; renderQueue(); });
+    q.step = 'AIが読み取り・出品文を作成中'; renderQueue();
+    const item = await call('apiRegisterItem', Object.assign({}, q.payload, { images: images, originalsFolderId: q.origId }));
+    q.state = '完了'; q.no = item.no; q.name = item.name;
+    q.files = null; // メモリを空ける
+    await refreshList();
+  } catch (e) {
+    q.state = 'エラー'; q.error = errText(e);
+    if (q.origId) { try { await call('apiInboxError', q.origId, q.error); q.inboxErr = true; q.inbox = true; } catch (e2) {} }
+  }
+}
+function queueDone() {
+  if (SHOOT) { if (QUEUE.some(x => x.state === '送信済')) toast('ドライブに送りました。出品文はとりまとめページの「整理を実行」で作ります'); return; }
+  if (QUEUE.some(x => x.state === '完了')) { toast('整理が終わりました。「確認待ち」で中身を見てください'); checkInbox(); }
 }
 
-/** ドライブの受付中を見て、まだ順番待ちにないものを入れて処理する（パソコンは開いたら自動・2分ごと。スマホはボタン） */
-async function checkInbox(processHere) {
-  if (inboxRunning || !API.loggedIn()) return;
+/** ドライブの受付中・エラーを読んで、件数と一覧を出す（2分ごと）。処理は「整理を実行」を押したときだけ */
+async function checkInbox() {
+  if (inboxRunning || !API.loggedIn() || SHOOT) return;
   inboxRunning = true;
   try {
     const list = await call('apiListInbox');
@@ -819,20 +878,38 @@ async function checkInbox(processHere) {
       if (QUEUE.some(q => q.origId === r.id)) return;
       if (r.state !== '待ち' && r.state !== 'エラー') return;
       const m = r.meta || {};
-      QUEUE.push({ id: ++queueSeq, inbox: true, origId: r.id, payload: m, state: r.state === 'エラー' ? 'エラー' : (processHere ? '待ち' : '受付中'),
+      QUEUE.push({ id: ++queueSeq, inbox: true, origId: r.id, payload: m, state: r.state === 'エラー' ? 'エラー' : '受付中',
         error: r.error, inboxErr: r.state === 'エラー',
         label: (m.condition || '状態なし') + (m.memo ? '／' + String(m.memo).slice(0, 20) : '') + `（写真${m.count || '?'}枚・${m.savedAt || ''}）` });
     });
-    if (processHere) QUEUE.forEach(q => { if (q.state === '受付中' || q.state === '受付済') { q.state = '待ち'; q.inbox = true; } });
     renderQueue();
-    if (processHere) runQueue();
   } catch (e) { /* 受付が見られなくても他の操作は続ける */ }
   inboxRunning = false;
 }
+async function tidyNow() {
+  if (!API.loggedIn()) { showMsg('右上の「Googleにログイン」を押してください。'); return; }
+  await checkInbox();
+  const n = QUEUE.filter(q => q.state === '受付中').length;
+  if (!n) { toast(QUEUE.some(q => q.state === '処理中' || q.state === '待ち') ? '整理しています' : '受付中はありません'); return; }
+  QUEUE.forEach(q => { if (q.state === '受付中') q.state = '待ち'; });
+  renderQueue(); runQueue();
+}
 function startInboxWatch() {
-  if (IS_PHONE) { checkInbox(false); return; }
-  checkInbox(true);
-  if (!inboxTimer) inboxTimer = setInterval(() => checkInbox(true), 2 * 60 * 1000);
+  if (SHOOT) return;
+  checkInbox();
+  if (!inboxTimer) inboxTimer = setInterval(checkInbox, 2 * 60 * 1000);
+}
+function openFilter(f) { STATE.filter = f; renderStatusChips(); showTab('list'); }
+function renderHome() {
+  if (SHOOT) return;
+  const st = (n) => STATE.items.filter(it => it.status === n).length;
+  $('hInbox').textContent = QUEUE.filter(q => q.state === '受付中').length + '件';
+  $('hInboxErr').textContent = QUEUE.filter(q => q.state === 'エラー').length + '件';
+  $('hCheck').textContent = st('生成済') + '件';
+  $('hReady').textContent = st('出品OK') + '件';
+  $('hAction').textContent = STATE.items.filter(needsAction).length + '件';
+  const running = QUEUE.filter(q => q.state === '待ち' || q.state === '処理中').length;
+  $('btnTidy').firstChild.textContent = running ? `整理しています（残り ${running}件）` : '整理を実行';
 }
 
 function renderQueue() {
@@ -840,12 +917,8 @@ function renderQueue() {
   card.classList.toggle('hidden', QUEUE.length === 0);
   const waiting = QUEUE.filter(q => q.state === '待ち' || q.state === '処理中').length;
   badge.classList.toggle('hidden', waiting === 0);
-  badge.textContent = `処理中 ${waiting}件`;
-  const inboxN = QUEUE.filter(q => q.state === '受付中' || q.state === '受付済').length;
-  let ph = $('processHere');
-  if (!ph) { ph = document.createElement('button'); ph.id = 'processHere'; ph.className = 'btn wide'; ph.style.marginTop = '8px'; ph.onclick = () => checkInbox(true); card.appendChild(ph); }
-  ph.classList.toggle('hidden', !(IS_PHONE && inboxN));
-  ph.textContent = `受付 ${inboxN}件をこのスマホで処理する（パソコンで開けば自動で処理されます）`;
+  badge.textContent = SHOOT ? `送信中 ${waiting}件` : `整理中 ${waiting}件`;
+  renderHome();
   box.innerHTML = '';
   QUEUE.slice().reverse().forEach(q => {
     const row = document.createElement('div'); row.className = 'q';
@@ -867,7 +940,7 @@ function renderQueue() {
       };
       right.appendChild(b);
     }
-    if (q.state === '完了' || q.state === 'エラー') {
+    if (q.state === '完了' || q.state === 'エラー' || q.state === '送信済') {
       const x = document.createElement('button'); x.className = 'btn sm'; x.textContent = '✕';
       x.onclick = () => { QUEUE = QUEUE.filter(z => z !== q); renderQueue(); }; right.appendChild(x);
     }
@@ -877,10 +950,10 @@ function renderQueue() {
 }
 
 // ---------- 一覧 ----------
-async function refreshList() { STATE.items = await call('apiListItems'); if (!$('viewList').classList.contains('hidden')) renderList(); }
+async function refreshList() { STATE.items = await call('apiListItems'); if (!$('viewList').classList.contains('hidden')) renderList(); renderHome(); }
 
 function renderStatusChips() {
-  renderChips('statusChips', ['出品待ち', 'すべて', '要対応', '発送待ち', '解析済', '生成済', '出品済', '未落札', '落札済', 'エラー'], STATE.filter,
+  renderChips('statusChips', ['確認待ち', '出品待ち', 'すべて', '要対応', '発送待ち', '解析済', '出品済', '未落札', '落札済', 'エラー'], STATE.filter,
     s => { STATE.filter = s; renderStatusChips(); renderList(); });
 }
 
@@ -890,7 +963,7 @@ function renderList() {
   box.innerHTML = '';
   renderSummary();
   const items = STATE.items.filter(it =>
-    (STATE.filter === 'すべて' || (STATE.filter === '出品待ち' ? it.status === '生成済' : STATE.filter === '要対応' ? needsAction(it) : STATE.filter === '発送待ち' ? waitingShip(it) : it.status === STATE.filter)) &&
+    (STATE.filter === 'すべて' || (STATE.filter === '確認待ち' ? it.status === '生成済' : STATE.filter === '出品待ち' ? it.status === '出品OK' : STATE.filter === '要対応' ? needsAction(it) : STATE.filter === '発送待ち' ? waitingShip(it) : it.status === STATE.filter)) &&
     (!q || (it.no + ' ' + it.name + ' ' + it.model + ' ' + it.title).toLowerCase().includes(q)));
   if (STATE.filter === '出品待ち' && (items.length || ZIPPED.length)) box.appendChild(auctownCard(items.length));
   if (!items.length) { box.insertAdjacentHTML('beforeend', '<p style="color:#777">該当する商品はありません。</p>'); return; }
@@ -919,7 +992,7 @@ function renderList() {
       c.appendChild(m);
     }
     c.onclick = () => loadDetail(it.no);
-    if (it.status === '生成済') {
+    if (it.status === '生成済' || it.status === '出品OK') {
       const bar = document.createElement('div'); bar.className = 'row'; bar.style.marginTop = '8px';
       [['① まとめコピー', () => quickCopy(it.no)], ['② 写真を送る', () => sharePhotos(it.no)], ['③ 出品した', () => quickListed(it.no)]].forEach(([label, fn]) => {
         const b = document.createElement('button'); b.textContent = label; b.className = 'small';
@@ -1028,8 +1101,10 @@ function renderTrade(item) {
   if (item.relistCount >= STATE.hardToSell) { const w = p(`再出品が${item.relistCount}回になりました。値下げ・まとめ売り・処分を検討する目安です。`); w.className = 'hard'; add(w); }
 
   const s = item.status;
-  if (s === '解析済' || s === '生成済' || s === 'エラー') {
-    add(btn('出品した（出品済みにする）', 'ok wide', () => markListed(true)));
+  if (s === '生成済') add(btn('出品OK（中身を確認した。オークタウンの ZIP に入る）', 'main wide', () => approve(true)));
+  if (s === '出品OK') { add(p('出品OK です。一覧の「出品待ち」から ZIP にしてオークタウンに上げます。')); add(btn('確認待ちに戻す', 'sm', () => approve(false))); }
+  if (s === '解析済' || s === '生成済' || s === '出品OK' || s === 'エラー') {
+    add(btn('出品した（AppTool などで出した。出品済みにする）', 'wide', () => markListed(true)));
   }
   if (s === '出品済') {
     const row = document.createElement('div'); row.className = 'grid2';
@@ -1189,7 +1264,7 @@ async function quickListed(no) {
   busy('');
 }
 // ---------- オークタウン（無料の「CSV一括登録」）用の ZIP ----------
-// 出品待ちをまとめて「CSV（Shift_JIS）＋写真」の ZIP にする。写真は「② 写真を送る」で選んだ順（選んでいなければ先頭10枚）
+// 出品待ち（出品OK）をまとめて「CSV（Shift_JIS）＋写真」の ZIP にする。写真は「② 写真を送る」で選んだ順（選んでいなければ先頭10枚）
 let ZIPPED = [];
 const AUCTOWN_ZIP_MAX = 28 * 1024 * 1024; // 無料プランは1回30MBまで
 function auctownCard(n) {
@@ -1245,7 +1320,7 @@ async function zipImage(f) {
 }
 async function makeAuctownZip() {
   if (!window.Encoding || !window.JSZip) { showMsg('部品を読み込めませんでした。ページを読み込み直してください'); return; }
-  const list = STATE.items.filter(it => it.status === '生成済');
+  const list = STATE.items.filter(it => it.status === '出品OK');
   const s = await API.getSettings();
   const ok = [], ng = [];
   try {
@@ -1344,6 +1419,12 @@ function markListed(flag) {
   if (!guardUnsaved()) return;
   const no = STATE.current.no;
   withItem('記録しています...', () => call('apiMarkListed', no, flag), flag ? '出品済みにしました' : '取り消しました');
+}
+function approve(flag) {
+  if (!guardUnsaved()) return;
+  if (STATE.listingDirty && !confirm('保存していない出品の項目があります。保存せずに進みますか？')) return;
+  const no = STATE.current.no;
+  withItem('記録しています...', () => call('apiApprove', no, flag), flag ? '出品OK にしました（出品待ちに入りました）' : '確認待ちに戻しました');
 }
 function markUnsold() {
   const no = STATE.current.no;

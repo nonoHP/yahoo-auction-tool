@@ -39,7 +39,7 @@
     'ヤフオクの状態', 'カテゴリ（案）', '開始価格', '即決価格', '出品期間（日）', '発送までの日数', '説明文の型',
     '再出品回数', '最終再出品日', '出品・価格の履歴', '落札日', '取引の状況', 'カテゴリID'
   ];
-  const STATUS = { ANALYZED: '解析済', GENERATED: '生成済', LISTED: '出品済', UNSOLD: '未落札', SOLD: '落札済', ERROR: 'エラー' };
+  const STATUS = { ANALYZED: '解析済', GENERATED: '生成済', OK: '出品OK', LISTED: '出品済', UNSOLD: '未落札', SOLD: '落札済', ERROR: 'エラー' };
   const CONDITIONS = ['新品・未開封', '新品・開封済み', '未使用', '未使用に近い', '中古・美品', '中古（やや傷・汚れ）', '傷・汚れあり', '全体的に状態が悪い', '動作未確認', 'ジャンク（部品取り）'];
   const YAHOO_CONDITIONS = ['未使用', '未使用に近い', '目立った傷や汚れなし', 'やや傷や汚れあり', '傷や汚れあり', '全体的に状態が悪い'];
 
@@ -843,7 +843,14 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
     });
   }
 
+  // 同時に処理している登録が使う番号・行（行に書き終わるまで押さえておく）
+  const RESERVED = [];
   async function apiRegisterItem(payload) {
+    const holder = {};
+    try { return await registerItem(payload, holder); }
+    finally { const i = RESERVED.indexOf(holder.rsv); if (i >= 0) RESERVED.splice(i, 1); }
+  }
+  async function registerItem(payload, holder) {
     if (!payload.images || !payload.images.length) throw new Error('写真がありません');
     need('geminiKey');
     const s = await getSettings();
@@ -857,9 +864,11 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
     const nos = await readNoColumn();
     let max = 0;
     nos.forEach(v => { if (/^G\d+$/.test(v)) max = Math.max(max, parseInt(v.substring(1), 10)); });
+    RESERVED.forEach(r => { max = Math.max(max, r.n); });
     const no = `G${String(max + 1).padStart(4, '0')}`;
-    let idx = nos.findIndex(v => !v);
-    if (idx < 0) idx = nos.length;
+    let idx = nos.findIndex((v, i) => !v && !RESERVED.some(r => r.idx === i));
+    if (idx < 0) idx = Math.max(nos.length, ...RESERVED.map(r => r.idx + 1));
+    holder.rsv = { n: max + 1, idx: idx }; RESERVED.push(holder.rsv);
     const row = FIRST_ROW + idx;
 
     // AI は1回（追加URLがあるときだけ、そのページを読むのに +1回）
@@ -1007,6 +1016,16 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
       cells[COL.HISTORY] = addHistoryText(r[COL.HISTORY - 1], '出品を取り消し');
     }
     await setCells(row, cells);
+    return apiGetItem(no);
+  }
+
+  /** 中身を確かめて「出品OK」にする（オークタウンの ZIP に入る）。flag=false で確認待ち（生成済）に戻す */
+  async function apiApprove(no, flag) {
+    const row = await findRowByNo(no);
+    const r = await readRow(row);
+    if (flag && !r[COL.TITLE - 1]) throw new Error('出品文がないので出品OKにできません');
+    await setCells(row, { [COL.STATUS]: flag ? STATUS.OK : STATUS.GENERATED, [COL.UPDATED]: nowText(),
+      [COL.HISTORY]: addHistoryText(r[COL.HISTORY - 1], flag ? '出品OK' : '確認待ちに戻す') });
     return apiGetItem(no);
   }
 
@@ -1312,7 +1331,7 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
     unlockKey,
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, setupSheets: setupSheets, onLoginNeeded: null,
     apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiListInbox, apiClaimInbox, apiInboxFiles, apiInboxError, apiInboxRetry, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
-    apiMarkListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiAddPhotos, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
+    apiMarkListed, apiApprove, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiAddPhotos, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
     getSettings, auctownProblems, buildAuctownCsv, loadCategories, matchCategory, autoCategory,
     _test: { colL, toNum, yen, folderName, parseJsonLoose, addHistoryText, isTrue }
   };

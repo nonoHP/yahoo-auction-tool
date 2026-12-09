@@ -239,6 +239,12 @@ const ok = (label) => console.log('OK  ' + label);
   assert.strictEqual(it.status, '生成済'); assert.strictEqual(it.listedAt, '', '再出品なしの取り消しは出品日を消す');
   ok('出品の取り消し');
 
+  it = await API.apiApprove('G0001', true);
+  assert.strictEqual(it.status, '出品OK'); assert(/出品OK/.test(it.history));
+  assert.strictEqual((await API.apiListItems()).find(x => x.no === 'G0001').status, '出品OK');
+  it = await API.apiApprove('G0001', false); assert.strictEqual(it.status, '生成済');
+  ok('出品OK（確認が済んだ印）と確認待ちへ戻す');
+
   expectUrlInfo = false;
   it = await API.apiUpdateInputs('G0002', { template: 'カメラ', condition: '中古', returnable: false, smartphone: true, addUrl: '' });
   assert.strictEqual(it.template, 'カメラ'); assert.strictEqual(it.smartphone, true); assert.strictEqual(it.returnable, false);
@@ -286,6 +292,17 @@ const ok = (label) => console.log('OK  ' + label);
   assert.deepStrictEqual(hits, ['gemini-3.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'], '2回失敗したら予備へ: ' + hits);
   global.fetch = realFetch;
   ok('混雑したら予備のモデル（3.1-flash-lite）で続ける');
+
+  // 同時に3件登録しても、管理番号と行がぶつからない
+  expectUrlInfo = false;
+  const prevNos = (await API.apiListItems()).map(x => x.no);
+  const three = await Promise.all([1, 2, 3].map(() => API.apiRegisterItem({ images: [img(1)], condition: '中古', template: '自動', startPrice: '500', buyPrice: '' })));
+  const newNos = three.map(x => x.no);
+  assert.strictEqual(new Set(newNos).size, 3, '番号がぶつからない: ' + newNos);
+  assert(newNos.every(n => !prevNos.includes(n)), '既存の番号と重ならない');
+  const after = await API.apiListItems();
+  assert.strictEqual(after.length, prevNos.length + 3, '3行増える（上書きしない）');
+  ok('同時に3件登録しても番号・行がぶつからない（' + newNos.join('・') + '）');
 
   // ログイン切れ（401）は LOGIN として返す
   global.fetch = async (url, opts) => url.includes('sheets.googleapis') ? res(401, {}) : realFetch(url, opts);
