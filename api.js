@@ -46,7 +46,8 @@
   // 「設定」シートの初期値（シートで書きかえれば、コードを触らずに変えられる）
   const DEFAULT_SETTINGS = [
     ['返品可の初期値', 'FALSE', 'TRUE にすると、新しく登録する商品はすべて返品可（1件ずつは詳細画面で直せる）'],
-    ['モデル名', 'gemini-3.5-flash-lite', 'Geminiのモデル名（2026/12/4時点で安定版・終了予定なし。画質重視なら gemini-3.8-flash）'],
+    ['モデル名', 'gemini-4-hydrogen', 'Geminiのモデル名（無料枠で使える。12/9 に hydrogen にした。軽くするなら gemini-3.8-flash・gemini-3.5-flash-lite）'],
+    ['AIの考える量', 'low', 'Gemini の thinkingLevel（low / medium / high。空なら送らない。hydrogen は既定だと1回1分かかるので low）'],
     ['タイトル上限', '65', 'ヤフオクのタイトル上限（文字）'],
     ['発送について',
       '・送料：全国一律で送料無料です\n・おてがる配送にて発送します。発送方法の指定は不可です\n・おてがる配送のため、匿名発送となります。\n・梱包材は自宅にあるものを再利用しております。ご了承ください\n・可能な限りポスト投函のゆうパケットにて発送します。ご了承ください',
@@ -290,6 +291,7 @@
     } catch (e) { if (e.code === 'LOGIN') throw e; }
     _settingsCache = {
       model: map['モデル名'],
+      thinking: String(map['AIの考える量'] || '').trim().toLowerCase(),
       titleMax: Number(map['タイトル上限']) || 65,
       shipping: map['発送について'],
       returnOk: map['返品可の文'],
@@ -401,10 +403,13 @@
   /** Gemini を呼ぶ。混雑（429/5xx）は少し待って最大3回。エラーは原文つきで投げる */
   async function callGemini(parts, asJson, extra) {
     const key = need('geminiKey');
-    const model = (await getSettings()).model;
+    const st = await getSettings();
+    const model = st.model;
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     const payload = Object.assign({ contents: [{ role: 'user', parts: parts }] }, extra || {});
     if (asJson) payload.generationConfig = { responseMimeType: 'application/json' };
+    // 考える量（モデルが対応していなければ、付けずにやり直す）
+    if (st.thinking) payload.generationConfig = Object.assign(payload.generationConfig || {}, { thinkingConfig: { thinkingLevel: st.thinking } });
     let lastErr = '';
     for (let attempt = 0; attempt < 3; attempt++) {
       let res;
@@ -419,6 +424,11 @@
       if (res.status === 429 || res.status >= 500) {
         lastErr = `Gemini ${res.status}: ${apiMessage(body)}`;
         await sleep(5000 * (attempt + 1));
+        continue;
+      }
+      if (res.status === 400 && payload.generationConfig && payload.generationConfig.thinkingConfig && /thinking/i.test(apiMessage(body))) {
+        delete payload.generationConfig.thinkingConfig;
+        attempt--;
         continue;
       }
       if (res.status !== 200) throw new Error(`Gemini ${res.status}: ${apiMessage(body)}`);
@@ -446,24 +456,48 @@
     throw new Error('AIの返事をJSONとして読めませんでした：' + t.substring(0, 200));
   }
 
-  /** 写真から商品名・型式・メーカー・年式・種類と仕様を読む */
-  async function analyzeImages(images) {
+  /**
+   * 登録時の1回まとめ呼び出し：写真から特定 → 仕様 →（スマホなら IMEI 等）→ タイトル・説明文・状態・カテゴリ →（価格が空なら）価格案
+   * 以前は 解析・仕様・出品文・価格 で3〜5回呼んでいたのを1回にした
+   */
+  async function analyzeAndWrite(images, o) {
+    const s = await getSettings();
     const templates = await getTemplates();
-    const typeList = templates.map(t => `「${t.name}」（${t.target}）`).join('、');
-    const infoPrompt = '画像から「商品名」「型式」「メーカー」「年式」を特定してください。分からない項目は「不明」。\n' +
-      `また、商品の種類を次から1つ選んでください：${typeList}\n` +
-      'JSONのみで出力: {"productName": "...", "model": "...", "manufacturer": "...", "year": "...", "type": "種類の名前"}';
-    const info = await callGemini(imageParts(infoPrompt, images), true);
-    if (!info || !info.productName) throw new Error('商品名を読み取れませんでした');
+    const fixed = templates.filter(t => t.name === o.template)[0];
+    const extra = t => t.extraNote ? ` - ④その他事項の最後に足す：${t.extraNote.replace(/\n/g, ' / ')}\n` : '';
+    const tplBlock = fixed
+      ? `種類は「${fixed.name}」に決まっています（type も「${fixed.name}」）。\n${templateRules(fixed)}${extra(fixed)}`
+      : '次から1つ選び（type）、その種類の決まりに従ってください。\n' + templates.map(t => `■${t.name}（${t.target}）\n${templateRules(t)}${extra(t)}`).join('');
+    const smart = !!o.smartphone || (!!fixed && fixed.name === 'スマホ・タブレット');
+    const prompt = `
+あなたはヤフオク出品のプロです。添付の商品写真から商品を特定し、出品に必要なものを一度に作ってください。
 
-    const tpl = templates.filter(t => t.name === info.type)[0];
-    const key = isValidModel(info.model) ? info.model : `${info.manufacturer || ''} ${info.productName}`.trim();
-    const specPrompt = `「${key}」の仕様をWeb知識と画像から詳細にリストアップしてください。
-${tpl && tpl.specItems ? `次の項目は分かる範囲で必ず含めてください：${tpl.specItems}\n` : ''}出力は「・項目：値」の箇条書きのみ。挨拶・前置き・結びの言葉は一切禁止です。`;
-    let spec;
-    try { spec = await callGemini(imageParts(specPrompt, images), false); }
-    catch (e) { spec = 'スペック取得失敗：' + e.message; }
-    return { info: info, spec: spec };
+# 手順
+A. 写真から「商品名」「型式」「メーカー」「年式」を特定する。分からない項目は「不明」。型式を推測で作らない。
+B. 型式をもとに、Web知識と写真から仕様を「・項目：値」の箇条書きにする（spec。挨拶・前置きは禁止）。
+C. ${smart ? 'スマホ・タブレットなので' : '種類がスマホ・タブレットなら'}、写真からIMEI、ネットワーク利用制限、容量、バッテリーの状態を読み取り、箇条書きで smartphone に入れる${smart ? '' : '（それ以外は空欄）'}。
+D. 下の決まりで、タイトル・説明文・ヤフオクの状態・カテゴリを作る。「◆商品情報」にはAで読み取った商品名・型式・メーカーを入れる。
+E. ${o.needPrice ? '開始価格と即決価格を提案する。落札されやすさを優先。開始価格は相場の中央値より少し下、即決価格は相場の上の方。10円単位の整数。' : '価格は決まっているので startPrice・buyPrice は空欄。'}
+
+# 基本情報
+- 管理番号: ${o.no}
+- 手入力状態・情報: ${o.condition}
+- 追加URLからの情報: ${o.additionalSpec || 'なし'}${o.additionalSpec ? ' (※重要: この情報を仕様説明に十分に反映してください)' : ''}
+- 返品設定: ${o.returnable ? '返品可' : '返品不可'}
+
+# 商品の種類（説明文の型）
+${tplBlock}
+# 生成ルール
+1. **IMEI抽出**: smartphone にIMEIがあれば、数字のみを imei に（複数あれば改行区切り）。なければ空欄。
+
+${listingRules({ no: o.no, s: s, returnable: o.returnable, name: '（Aの商品名）', model: '（Aの型式）', maker: '（Aのメーカー）',
+      tplRules: ' - 上の「商品の種類」で選んだ種類の決まりに従う\n', otherText: s.other + '\n（選んだ種類に「④その他事項の最後に足す」があれば、ここに足す）' })}
+# 出力形式 (JSONのみ)
+{"productName": "...", "model": "...", "manufacturer": "...", "year": "...", "type": "種類の名前", "spec": "・項目：値 の箇条書き", "smartphone": "", "imei": "", "title": "...", "description": "...", "yahooCondition": "6つのうち1つ", "category": "大分類 > 中分類 > 小分類", "startPrice": 数字か空欄, "buyPrice": 数字か空欄}
+`;
+    const r = await callGemini(imageParts(prompt, images), true);
+    if (!r || !r.productName) throw new Error('商品名を読み取れませんでした');
+    return r;
   }
 
   /** 追加URLの中身（ブラウザからは他のサイトを読めないので、Gemini の URL 読み込みに任せる） */
@@ -473,6 +507,56 @@ ${tpl && tpl.specItems ? `次の項目は分かる範囲で必ず含めてくだ
     } catch (e) {
       return `(URL読み込み失敗：${e.message})`;
     }
+  }
+
+  /** 説明文の型ごとの「必ず書く項目」 */
+  function templateRules(tpl) {
+    return `${tpl.specItems ? ` - 「◆仕様」には次の項目を分かる範囲で必ず入れる：${tpl.specItems}\n` : ''}${tpl.condItems ? ` - 「◆商品状態」には次の項目に触れる。手入力情報に書かれていない項目は「未確認」と書き、推測で書かない：${tpl.condItems}\n` : ''}`;
+  }
+  /** タイトル・説明文・状態・カテゴリの決まり（出品文の作り直しと、登録時のまとめ呼び出しで共通） */
+  function listingRules(o) {
+    return `2. **タイトル**:
+ - 構成例: 【状態】メーカー★商品名★型式★主要スペック★特徴
+ - 必ず記号「★」で各単語を繋げてください。スペースは使わないでください。
+ - **状態表示**: 「手入力状態・情報」に基づき、ポジティブな要素（未使用、美品など）はタイトルの**先頭**に【未使用】のように記載。ネガティブな要素（ジャンク、不備ありなど）は**末尾**に記載。
+ - 全角30〜60文字程度。記号・半角も1文字と数えて、絶対に${o.s.titleMax}文字を超えないこと。改行は入れないこと。
+ - 検索結果には先頭32文字ほどしか表示されないので、大事な語（メーカー・商品名・型式）を前に置くこと。
+
+3. **商品説明文**:
+ - 以下のテンプレート構成を厳守してください。主観的な表現は避け、客観的な事実を中心に記述してください。
+${o.tplRules}
+【構成テンプレート】
+【本商品について】
+(手入力情報を元に、商品の状態を簡潔に記述。主観は排し、事実のみを記載。例：状態確認で開封はしましたが、未使用です。)
+
+①商品説明
+◆商品情報
+・商品名：${o.name}
+・型式：${o.model}
+・メーカー：${o.maker}
+
+◆仕様
+(既存仕様情報、追加URL情報から詳細スペックを箇条書きで記載)
+
+◆商品状態
+(手入力情報の状態詳細を記載)
+
+②発送について
+${o.s.shipping}
+
+③返品に関して
+${o.returnable ? o.s.returnOk : o.s.returnNg}
+
+④その他事項
+${o.otherText}
+
+⑤管理番号
+${o.no}
+
+4. **ヤフオクの商品の状態**: 手入力状態・情報から、次の6つのうち最も合うものを1つ選ぶ：${YAHOO_CONDITIONS.join('、')}
+
+5. **カテゴリ**: ヤフオクで出品するのに合うカテゴリを「大分類 > 中分類 > 小分類」の形で1つ提案する。
+`;
   }
 
   /** 1件の出品文を作って書き込む（ヤフオクの状態・カテゴリ案も）。images があれば写真の読み直しを省く */
@@ -495,7 +579,7 @@ ${tpl && tpl.specItems ? `次の項目は分かる範囲で必ず含めてくだ
     if (additionalUrl.startsWith('http')) additionalSpec = (await readUrlSpec(additionalUrl)).substring(0, 5000);
 
     let smartphoneDetails = '';
-    if (isSmartphone) {
+    if (isSmartphone && !/IMEI/i.test(String(specInfo || ''))) {
       try {
         let imgs = images;
         if (!imgs || !imgs.length) {
@@ -527,48 +611,7 @@ ${tpl && tpl.specItems ? `次の項目は分かる範囲で必ず含めてくだ
 # 生成ルール
 1. **IMEI抽出**: スマホ解析情報にIMEIがあれば、数字のみを抽出して出力してください（複数あれば改行区切り）。なければ空欄。
 
-2. **タイトル**:
- - 構成例: 【状態】メーカー★商品名★型式★主要スペック★特徴
- - 必ず記号「★」で各単語を繋げてください。スペースは使わないでください。
- - **状態表示**: 「手入力状態・情報」に基づき、ポジティブな要素（未使用、美品など）はタイトルの**先頭**に【未使用】のように記載。ネガティブな要素（ジャンク、不備ありなど）は**末尾**に記載。
- - 全角30〜60文字程度。記号・半角も1文字と数えて、絶対に${s.titleMax}文字を超えないこと。改行は入れないこと。
- - 検索結果には先頭32文字ほどしか表示されないので、大事な語（メーカー・商品名・型式）を前に置くこと。
-
-3. **商品説明文**:
- - 以下のテンプレート構成を厳守してください。主観的な表現は避け、客観的な事実を中心に記述してください。
-${tpl.specItems ? ` - 「◆仕様」には次の項目を分かる範囲で必ず入れる：${tpl.specItems}\n` : ''}${tpl.condItems ? ` - 「◆商品状態」には次の項目に触れる。手入力情報に書かれていない項目は「未確認」と書き、推測で書かない：${tpl.condItems}\n` : ''}
-【構成テンプレート】
-【本商品について】
-(手入力情報を元に、商品の状態を簡潔に記述。主観は排し、事実のみを記載。例：状態確認で開封はしましたが、未使用です。)
-
-①商品説明
-◆商品情報
-・商品名：${productName}
-・型式：${model}
-・メーカー：${maker}
-
-◆仕様
-(既存仕様情報、追加URL情報から詳細スペックを箇条書きで記載)
-
-◆商品状態
-(手入力情報の状態詳細を記載)
-
-②発送について
-${s.shipping}
-
-③返品に関して
-${isReturnable ? s.returnOk : s.returnNg}
-
-④その他事項
-${otherText}
-
-⑤管理番号
-${no}
-
-4. **ヤフオクの商品の状態**: 手入力状態・情報から、次の6つのうち最も合うものを1つ選ぶ：${YAHOO_CONDITIONS.join('、')}
-
-5. **カテゴリ**: ヤフオクで出品するのに合うカテゴリを「大分類 > 中分類 > 小分類」の形で1つ提案する。
-
+${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, model: model, maker: maker, tplRules: templateRules(tpl), otherText: otherText })}
 # 出力形式 (JSONのみ)
 {"imei": "抽出したIMEI", "title": "作成したタイトル", "description": "作成した商品説明文", "yahooCondition": "6つのうち1つ", "category": "大分類 > 中分類 > 小分類"}
 `;
@@ -720,23 +763,14 @@ ${no}
   async function apiRegisterItem(payload) {
     if (!payload.images || !payload.images.length) throw new Error('写真がありません');
     need('geminiKey');
-    let analyzed;
-    try {
-      analyzed = await analyzeImages(payload.images.slice(0, MAX_IMAGES));
-    } catch (e) {
-      if (e.code === 'LOGIN') throw e;
-      await logError('', '新規登録・解析', e.message);
-      throw new Error('AIの解析に失敗しました：' + e.message + '（写真はまだ保存していません。「もう一度」で入れ直せます）');
-    }
-
-    const templateNames = (await getTemplates()).map(t => t.name);
-    let template = payload.template && payload.template !== '自動' ? payload.template : analyzed.info.type;
-    if (templateNames.indexOf(template) < 0) template = templateNames[0] || '';
-    const smartphone = !!payload.smartphone || template === 'スマホ・タブレット';
-    const condition = [payload.condition, payload.memo].filter(Boolean).join('\n');
     const s = await getSettings();
+    const templateNames = (await getTemplates()).map(t => t.name);
+    const chosen = payload.template && payload.template !== '自動' && templateNames.indexOf(payload.template) >= 0 ? payload.template : '';
+    const condition = [payload.condition, payload.memo].filter(Boolean).join('\n');
+    const returnable = !!payload.returnable || s.defaultReturn;
+    const needPrice = !toNum(payload.startPrice);
 
-    // 番号を決める（一番大きい G 番号＋1）と、書く行（B列の最初の空き）
+    // 番号を決める（一番大きい G 番号＋1）と、書く行（B列の最初の空き）。説明文の⑤管理番号に使うので先に決める
     const nos = await readNoColumn();
     let max = 0;
     nos.forEach(v => { if (/^G\d+$/.test(v)) max = Math.max(max, parseInt(v.substring(1), 10)); });
@@ -745,56 +779,65 @@ ${no}
     if (idx < 0) idx = nos.length;
     const row = FIRST_ROW + idx;
 
+    // AI は1回（追加URLがあるときだけ、そのページを読むのに +1回）
+    let ai;
+    try {
+      const additionalSpec = String(payload.addUrl || '').startsWith('http') ? (await readUrlSpec(payload.addUrl)).substring(0, 5000) : '';
+      ai = await analyzeAndWrite(payload.images.slice(0, MAX_IMAGES), { no: no, condition: condition, returnable: returnable,
+        smartphone: !!payload.smartphone, template: chosen, additionalSpec: additionalSpec, needPrice: needPrice });
+    } catch (e) {
+      if (e.code === 'LOGIN') throw e;
+      await logError('', '新規登録・解析', e.message);
+      throw new Error('AIの解析に失敗しました：' + e.message + '（写真はまだ保存していません。「もう一度」で入れ直せます）');
+    }
+
+    let template = chosen || ai.type;
+    if (templateNames.indexOf(template) < 0) template = templateNames[0] || '';
+    const smartphone = !!payload.smartphone || template === 'スマホ・タブレット';
+    const info = { productName: ai.productName, model: ai.model, manufacturer: ai.manufacturer };
+
     // 写真をドライブへ
-    const folderId = await createFolder(folderName(no, analyzed.info), need('folderId'));
+    const folderId = await createFolder(folderName(no, info), need('folderId'));
     for (let i = 0; i < payload.images.length; i++) {
       const im = payload.images[i];
       await uploadFile(folderId, im.name || `photo_${String(i + 1).padStart(2, '0')}.jpg`, base64ToBlob(im.data, im.mime));
     }
 
     // 台帳に1行（A列は触らない）
-    const info = analyzed.info;
-    const searchWord = isValidModel(info.model) ? info.model : `${info.manufacturer || ''} ${info.productName || ''}`.trim();
+    const searchWord = isValidModel(ai.model) ? ai.model : `${ai.manufacturer || ''} ${ai.productName || ''}`.trim();
     const qw = encodeURIComponent(searchWord);
+    const spec = [String(ai.spec || ''), ai.smartphone ? '◆スマホの読み取り\n' + String(ai.smartphone) : ''].filter(Boolean).join('\n');
+    const hasText = !!(ai.title && ai.description);
     const rowData = new Array(LAST_COL).fill('');
     rowData[COL.NO - 1] = no;
-    rowData[COL.NAME - 1] = info.productName || '';
-    rowData[COL.MODEL - 1] = info.model || '';
-    rowData[COL.MAKER - 1] = info.manufacturer || '';
-    rowData[COL.YEAR - 1] = info.year || '';
+    rowData[COL.NAME - 1] = ai.productName || '';
+    rowData[COL.MODEL - 1] = ai.model || '';
+    rowData[COL.MAKER - 1] = ai.manufacturer || '';
+    rowData[COL.YEAR - 1] = ai.year || '';
     rowData[COL.PROD_URL - 1] = `https://www.google.com/search?q=${qw}`;
     rowData[COL.YAHOO_URL - 1] = `https://auctions.yahoo.co.jp/closedsearch/closedsearch?p=${qw}`;
-    rowData[COL.SPEC - 1] = analyzed.spec;
-    rowData[COL.RETURN - 1] = !!payload.returnable || s.defaultReturn;
+    rowData[COL.SPEC - 1] = spec;
+    rowData[COL.RETURN - 1] = returnable;
     rowData[COL.SMARTPHONE - 1] = smartphone;
     rowData[COL.CONDITION - 1] = condition;
     rowData[COL.ADD_URL - 1] = payload.addUrl || '';
-    rowData[COL.STATUS - 1] = STATUS.ANALYZED;
+    rowData[COL.IMEI - 1] = String(ai.imei || '');
+    rowData[COL.TITLE - 1] = hasText ? String(ai.title).replace(/\s*\n\s*/g, '').trim() : '';
+    rowData[COL.DESC - 1] = hasText ? String(ai.description) : '';
+    rowData[COL.STATUS - 1] = hasText ? STATUS.GENERATED : STATUS.ERROR;
+    rowData[COL.NOTE - 1] = hasText ? '' : '出品文作成エラー：タイトルか説明文が空でした（「作り直す」で作れます）';
     rowData[COL.FOLDER_ID - 1] = folderId;
     rowData[COL.UPDATED - 1] = nowText();
-    rowData[COL.START_PRICE - 1] = toNum(payload.startPrice);
-    rowData[COL.BUY_PRICE - 1] = toNum(payload.buyPrice);
+    rowData[COL.Y_COND - 1] = YAHOO_CONDITIONS.indexOf(ai.yahooCondition) >= 0 ? ai.yahooCondition : '';
+    rowData[COL.CATEGORY - 1] = String(ai.category || '');
+    rowData[COL.START_PRICE - 1] = needPrice ? toNum(ai.startPrice) : toNum(payload.startPrice);
+    rowData[COL.BUY_PRICE - 1] = toNum(payload.buyPrice) || (needPrice ? toNum(ai.buyPrice) : '');
     rowData[COL.DURATION - 1] = toNum(s.defaultDuration);
     rowData[COL.SHIP_DAYS - 1] = s.defaultShipDays;
     rowData[COL.TEMPLATE - 1] = template;
     rowData[COL.RELIST_COUNT - 1] = 0;
     await putValues(`${q(DB_SHEET)}!B${row}:${colL(LAST_COL)}${row}`, [rowData.slice(1)]);
-
-    // 続けて出品文を作る（失敗しても登録は残る）
-    try {
-      await generateForNo(no, payload.images.slice(0, MAX_IMAGES));
-    } catch (e) {
-      if (e.code === 'LOGIN') throw e;
-      await logError(no, '出品文作成', e.message);
-      await setNote(no, '出品文作成エラー：' + e.message, STATUS.ERROR);
-    }
-    // 価格が空なら AI の提案を入れておく（失敗しても登録は残る）
-    if (!toNum(payload.startPrice)) {
-      try {
-        const p = await apiSuggestPrice(no, '');
-        await setCells(row, { [COL.START_PRICE]: p.startPrice, [COL.BUY_PRICE]: toNum(payload.buyPrice) || p.buyPrice });
-      } catch (e) { if (e.code === 'LOGIN') throw e; }
-    }
+    if (!hasText) await logError(no, '出品文作成', 'タイトルか説明文が空でした');
     return apiGetItem(no);
   }
 

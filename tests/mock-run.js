@@ -65,7 +65,17 @@ let expectUrlInfo = true;
 function geminiAnswer(body) {
   const text = body.contents[0].parts[0].text;
   const imgs = body.contents[0].parts.filter(p => p.inlineData).length;
-  geminiCalls.push({ kind: text.slice(0, 20).trim(), imgs, json: !!body.generationConfig, tools: !!body.tools });
+  geminiCalls.push({ kind: text.slice(0, 20).trim(), imgs, json: !!(body.generationConfig && body.generationConfig.responseMimeType), tools: !!body.tools });
+  if (text.includes('出品に必要なものを一度に作って')) {
+    assert(imgs >= 1, 'まとめ呼び出しに写真が付いていない');
+    if (expectUrlInfo) assert(text.includes('・重さ：700g'), '追加URLの情報がプロンプトに入っていない');
+    assert(text.includes('通電・動作確認の範囲') && text.includes('レンズのカビ'), '型ごとの決まりが入っていない');
+    assert(text.includes('管理番号: G'), '管理番号が入っていない');
+    return JSON.stringify({ productName: 'ポータブル/モニター', model: 'PM-15', manufacturer: 'テック', year: '2024', type: '家電・PC周辺',
+      spec: '・画面：15.6インチ\n・端子：USB-C', smartphone: '', imei: '',
+      title: '【未使用】テック★ポータブルモニター★PM-15\n★15.6インチ', description: '【本商品について】\nテスト', yahooCondition: '未使用',
+      category: '家電 > モニター > 15インチ', startPrice: 1280, buyPrice: 2480 });
+  }
   if (text.includes('「商品名」「型式」')) return JSON.stringify({ productName: 'ポータブル/モニター', model: 'PM-15', manufacturer: 'テック', year: '2024', type: '家電・PC周辺' });
   if (text.includes('の仕様をWeb知識')) return '・画面：15.6インチ\n・端子：USB-C';
   if (text.includes('URLのページを読み')) return '・重さ：700g';
@@ -152,6 +162,7 @@ const ok = (label) => console.log('OK  ' + label);
   const before = sheets['設定'].length; await API.setupSheets(false); assert.strictEqual(sheets['設定'].length, before);
   ok('シート準備は2回目に何も足さない');
 
+  geminiCalls.length = 0;
   const item = await API.apiRegisterItem({ images: [img(1), img(2)], condition: '未使用', memo: '箱あり', returnable: true, smartphone: false, addUrl: 'https://example.com/p', template: '自動', startPrice: '1,500', buyPrice: '' });
   assert.strictEqual(item.no, 'G0002');
   assert.strictEqual(item.name, 'ポータブル/モニター');
@@ -166,11 +177,21 @@ const ok = (label) => console.log('OK  ' + label);
   assert.strictEqual(Object.values(files).filter(f => f.parents.includes(folder.id)).length, 2, '写真2枚');
   assert(item.folderUrl.endsWith(folder.id));
   assert.strictEqual(sheets['2026'][4][0], undefined, 'A列は触らない');
-  ok('新規登録（解析→フォルダ→1行→出品文）');
+  assert.strictEqual(geminiCalls.length, 2, 'Gemini は追加URLの1回＋まとめの1回だけ: ' + JSON.stringify(geminiCalls));
+  assert.strictEqual(item.buyPrice, '', '開始価格を入れたときは AI の価格を使わない');
+  ok('新規登録（AIは1回のまとめ呼び出し→フォルダ→1行）');
+
+  // 価格が空なら、同じ1回の呼び出しで価格案も入る（URLなし→Gemini 1回だけ）
+  expectUrlInfo = false; geminiCalls.length = 0;
+  const item3 = await API.apiRegisterItem({ images: [img(1)], condition: '中古', template: '自動', startPrice: '', buyPrice: '' });
+  assert.strictEqual(geminiCalls.length, 1, 'Gemini は1回だけ');
+  assert.strictEqual(item3.startPrice, '1280'); assert.strictEqual(item3.buyPrice, '2480');
+  expectUrlInfo = true;
+  ok('価格が空でも Gemini は1回（価格案もまとめて入る）');
 
   const list = await API.apiListItems();
-  assert.deepStrictEqual(list.map(x => x.no), ['G0002', 'G0001']);
-  assert.strictEqual(list[0].startPrice, '1500');
+  assert.deepStrictEqual(list.map(x => x.no), ['G0003', 'G0002', 'G0001']);
+  assert.strictEqual(list[1].startPrice, '1500');
   ok('一覧（新しい順）');
 
   let it = await API.apiRefine('G0002', '美品に', '');
