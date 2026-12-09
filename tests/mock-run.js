@@ -134,7 +134,10 @@ global.fetch = async (url, opts = {}) => {
     let m;
     if ((m = u.pathname.match(/^\/drive\/v3\/files\/(.+)$/))) {
       const f = files[decodeURIComponent(m[1])]; if (!f) return res(404, { error: { message: 'File not found' } });
-      if (method === 'PATCH') { Object.assign(f, JSON.parse(opts.body)); return res(200, {}); }
+      if (method === 'PATCH') { Object.assign(f, JSON.parse(opts.body));
+        const add = u.searchParams.get('addParents'), rm = u.searchParams.get('removeParents');
+        if (add) f.parents = (f.parents || []).filter(p => !(rm || '').split(',').includes(p)).concat([add]);
+        return res(200, {}); }
       if (u.searchParams.get('alt') === 'media') return res(200, new Blob(['jpegdata'], { type: 'image/jpeg' }));
       return res(200, { parents: f.parents });
     }
@@ -163,7 +166,10 @@ const ok = (label) => console.log('OK  ' + label);
   ok('シート準備は2回目に何も足さない');
 
   geminiCalls.length = 0;
-  const item = await API.apiRegisterItem({ images: [img(1), img(2)], condition: '未使用', memo: '箱あり', returnable: true, smartphone: false, addUrl: 'https://example.com/p', template: '自動', startPrice: '1,500', buyPrice: '' });
+  const origId = await API.apiSaveOriginals([new Blob(['raw1'], { type: 'image/jpeg' }), new Blob(['raw2'], { type: 'image/jpeg' })]);
+  assert(/^受付中_/.test(files[origId].name) && files[origId].parents[0] === 'PARENT', '元の写真は先に親フォルダの「受付中_」へ');
+  assert.strictEqual(Object.values(files).filter(f => f.parents && f.parents.includes(origId)).length, 2);
+  const item = await API.apiRegisterItem({ originalsFolderId: origId, images: [img(1), img(2)], condition: '未使用', memo: '箱あり', returnable: true, smartphone: false, addUrl: 'https://example.com/p', template: '自動', startPrice: '1,500', buyPrice: '' });
   assert.strictEqual(item.no, 'G0002');
   assert.strictEqual(item.name, 'ポータブル/モニター');
   assert.strictEqual(item.template, '家電・PC周辺');
@@ -174,7 +180,9 @@ const ok = (label) => console.log('OK  ' + label);
   assert.strictEqual(item.returnable, true); assert.strictEqual(item.condition, '未使用\n箱あり');
   const folder = Object.values(files).find(f => f.name === 'G0002_ポータブル_モニター_PM-15');
   assert(folder, 'フォルダ名 G0002_商品名_型式（/ は _ に）');
-  assert.strictEqual(Object.values(files).filter(f => f.parents.includes(folder.id)).length, 2, '写真2枚');
+  assert.strictEqual(Object.values(files).filter(f => f.parents.includes(folder.id) && f.mimeType === 'image/jpeg').length, 2, '写真2枚');
+  assert.strictEqual(files[origId].name, '元の写真'); assert.deepStrictEqual(files[origId].parents, [folder.id], '元の写真は商品フォルダの中へ');
+  assert.strictEqual(Object.values(files).filter(f => f.parents && f.parents.includes(origId)).length, 2, '元の写真2枚はそのまま');
   assert(item.folderUrl.endsWith(folder.id));
   assert.strictEqual(sheets['2026'][4][0], undefined, 'A列は触らない');
   assert.strictEqual(geminiCalls.length, 2, 'Gemini は追加URLの1回＋まとめの1回だけ: ' + JSON.stringify(geminiCalls));

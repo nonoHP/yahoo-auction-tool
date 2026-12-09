@@ -772,9 +772,11 @@ async function runQueue() {
     if (!q) break;
     q.state = '処理中'; renderQueue();
     try {
+      // 元の写真を先にドライブへ（AIなどで失敗しても写真が残る。「もう一度」のときは上げ直さない）
+      if (!q.origId) { q.step = '元の写真をドライブに保存中'; renderQueue(); q.origId = await call('apiSaveOriginals', q.files); }
       const images = await resizeAll(q.files, t => { q.step = t; renderQueue(); });
       q.step = 'AIが読み取り・出品文を作成中'; renderQueue();
-      const item = await call('apiRegisterItem', Object.assign({ images: images }, q.payload));
+      const item = await call('apiRegisterItem', Object.assign({ images: images, originalsFolderId: q.origId }, q.payload));
       q.state = '完了'; q.no = item.no; q.name = item.name;
       q.files = null; // メモリを空ける
       await refreshList();

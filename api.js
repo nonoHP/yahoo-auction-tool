@@ -356,6 +356,14 @@
     });
     return j.id;
   }
+  /** フォルダを別のフォルダへ移し、名前を変える */
+  async function moveFolder(id, toParent, newName) {
+    const cur = await gjson(`${DRIVE}/${encodeURIComponent(id)}?fields=parents&supportsAllDrives=true`);
+    const from = (cur.parents || []).join(',');
+    await gjson(`${DRIVE}/${encodeURIComponent(id)}?addParents=${encodeURIComponent(toParent)}${from ? '&removeParents=' + encodeURIComponent(from) : ''}&fields=id&supportsAllDrives=true`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: newName })
+    });
+  }
   async function uploadFile(folderId, name, blob) {
     const boundary = 'yahoo' + Math.random().toString(36).slice(2);
     const meta = { name: name, parents: [folderId] };
@@ -764,6 +772,20 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
    * 新規登録：写真 → 解析 → フォルダ作成・保存 → 台帳に1行 → 出品文まで作る
    * payload = {images:[{name,mime,data}], condition, memo, returnable, smartphone, addUrl, template, startPrice, buyPrice}
    */
+  /**
+   * 撮ったままの元の写真を、AI の処理より先にドライブへ保存する（失敗しても写真が残るように）
+   * 親フォルダの下に「受付中_日時」を作る。登録がうまくいったら、商品フォルダの中へ移して「元の写真」にする
+   */
+  async function apiSaveOriginals(files) {
+    const id = await createFolder(`受付中_${stampText()}`, need('folderId'));
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const ext = (String(f.name || '').match(/\.[A-Za-z0-9]+$/) || ['.jpg'])[0];
+      await uploadFile(id, `元_${String(i + 1).padStart(2, '0')}${ext}`, f);
+    }
+    return id;
+  }
+
   async function apiRegisterItem(payload) {
     if (!payload.images || !payload.images.length) throw new Error('写真がありません');
     need('geminiKey');
@@ -792,7 +814,9 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
     } catch (e) {
       if (e.code === 'LOGIN') throw e;
       await logError('', '新規登録・解析', e.message);
-      throw new Error('AIの解析に失敗しました：' + e.message + '（写真はまだ保存していません。「もう一度」で入れ直せます）');
+      throw new Error('AIの解析に失敗しました：' + e.message + (payload.originalsFolderId
+        ? '（元の写真はドライブの「受付中_…」フォルダに保存済み。「もう一度」でやり直せます）'
+        : '（写真はまだ保存していません。「もう一度」で入れ直せます）'));
     }
 
     let template = chosen || ai.type;
@@ -805,6 +829,11 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
     for (let i = 0; i < payload.images.length; i++) {
       const im = payload.images[i];
       await uploadFile(folderId, im.name || `photo_${String(i + 1).padStart(2, '0')}.jpg`, base64ToBlob(im.data, im.mime));
+    }
+    // 先に保存しておいた元の写真を、商品フォルダの中の「元の写真」へ
+    if (payload.originalsFolderId) {
+      try { await moveFolder(payload.originalsFolderId, folderId, '元の写真'); }
+      catch (e) { if (e.code === 'LOGIN') throw e; await logError(no, '元の写真の移動', e.message); }
     }
 
     // 台帳に1行（A列は触らない）
@@ -1225,7 +1254,7 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
   const API = {
     unlockKey,
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, setupSheets: setupSheets, onLoginNeeded: null,
-    apiInit, apiListItems, apiGetItem, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
+    apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
     apiMarkListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiAddPhotos, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
     getSettings, auctownProblems, buildAuctownCsv, loadCategories, matchCategory, autoCategory,
     _test: { colL, toNum, yen, folderName, parseJsonLoose, addHistoryText, isTrue }
