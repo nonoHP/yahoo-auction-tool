@@ -69,9 +69,8 @@
     ['売れにくい目安', '3', '再出品がこの回数以上になったら一覧で赤く表示'],
     ['発送元の都道府県', '千葉県', 'オークタウンのCSVに入れる（例：東京都。「都道府県」まで書く）。空だとZIPを作れない'],
     ['発送元の市区町村', '', 'オークタウンのCSVに入れる（空でもよい）'],
-    ['オークタウンの共通の列',
-      '個数=1\n終了時間=22\n送料負担=出品者\n代金支払い=先払い\nyahoo!簡単決済=はい\n送料固定=はい\nゆうパケット=はい\nゆうパック=はい',
-      'オークタウンのCSVに毎回入れる列。1行に「列名=値」。オークタウンでダウンロードしたひな形と違うときは、ここを直す']
+    ['オークタウンの共通の列', '',
+      'オークタウンのCSVで、ひな形（12/9 にオークタウンから取ったもの）と違う値にしたい列だけ、1行に「列名=値」で書く（例：自動延長=いいえ）']
   ];
 
   // 「説明文の型」シートの初期値：型名 / 使う商品 / 仕様に必ず書く項目 / 状態に必ず書く項目 / 追加の注意書き
@@ -498,7 +497,7 @@ ${tplBlock}
 ${listingRules({ no: o.no, s: s, returnable: o.returnable, name: '（Aの商品名）', model: '（Aの型式）', maker: '（Aのメーカー）',
       tplRules: ' - 上の「商品の種類」で選んだ種類の決まりに従う\n', otherText: s.other + '\n（選んだ種類に「④その他事項の最後に足す」があれば、ここに足す）' })}
 # 出力形式 (JSONのみ)
-{"productName": "...", "model": "...", "manufacturer": "...", "year": "...", "type": "種類の名前", "spec": "・項目：値 の箇条書き", "smartphone": "", "imei": "", "title": "...", "description": "...", "yahooCondition": "6つのうち1つ", "category": "大分類 > 中分類 > 小分類", "startPrice": 数字か空欄, "buyPrice": 数字か空欄}
+{"productName": "...", "model": "...", "manufacturer": "...", "year": "...", "type": "種類の名前", "spec": "・項目：値 の箇条書き", "smartphone": "", "imei": "", "title": "...", "description": "...", "yahooCondition": "6つのうち1つ", "category": "ヤフオクのカテゴリ（一番下の階層まで）", "startPrice": 数字か空欄, "buyPrice": 数字か空欄}
 `;
     const r = await callGemini(imageParts(prompt, images), true);
     if (!r || !r.productName) throw new Error('商品名を読み取れませんでした');
@@ -560,7 +559,7 @@ ${o.no}
 
 4. **ヤフオクの商品の状態**: 手入力状態・情報から、次の6つのうち最も合うものを1つ選ぶ：${YAHOO_CONDITIONS.join('、')}
 
-5. **カテゴリ**: ヤフオクで出品するのに合うカテゴリを「大分類 > 中分類 > 小分類」の形で1つ提案する。
+5. **カテゴリ**: ヤフオクの実際のカテゴリ名で、大分類から一番下の階層まで「 > 」でつないで1つ提案する（例：家電、AV、カメラ > 掃除 > ロボットタイプ／ファッション > ファッション小物 > 財布 > 女性用 > 二つ折り財布（小銭入れあり））。
 `;
   }
 
@@ -834,7 +833,9 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
     rowData[COL.FOLDER_ID - 1] = folderId;
     rowData[COL.UPDATED - 1] = nowText();
     rowData[COL.Y_COND - 1] = YAHOO_CONDITIONS.indexOf(ai.yahooCondition) >= 0 ? ai.yahooCondition : '';
-    rowData[COL.CATEGORY - 1] = String(ai.category || '');
+    const cat = await autoCategory(ai.category, ai.productName);
+    rowData[COL.CATEGORY - 1] = cat ? cat.path : String(ai.category || '');
+    rowData[COL.CAT_ID - 1] = cat ? cat.id : '';
     rowData[COL.START_PRICE - 1] = needPrice ? toNum(ai.startPrice) : toNum(payload.startPrice);
     rowData[COL.BUY_PRICE - 1] = toNum(payload.buyPrice) || (needPrice ? toNum(ai.buyPrice) : '');
     rowData[COL.DURATION - 1] = toNum(s.defaultDuration);
@@ -1123,32 +1124,102 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
     if (!s.shipFromPref) p.push('「設定」シートの「発送元の都道府県」が空');
     return p;
   }
+  // オークタウンの「CSV形式でダウンロード」で取った本物のひな形（12/9）の列と値。画像・即決価格・市区町村は値があるときだけ足す
+  const AUCTOWN_BASE = [
+    ['個数', '1'], ['終了時間', '22'], ['送料負担', '出品者'], ['代金支払い', '先払い'], ['Yahoo!かんたん決済', 'はい'], ['かんたん取引', 'はい'],
+    ['商品代引', 'いいえ'], ['入札者評価制限', 'いいえ'], ['悪い評価の割合での制限', 'いいえ'], ['入札者認証制限', 'いいえ'],
+    ['自動延長', 'はい'], ['早期終了', 'はい'], ['値下げ交渉', 'いいえ'], ['自動再出品', '0'], ['自動値下げ', 'いいえ'], ['送料固定', 'はい'],
+    ['ネコポス', 'いいえ'], ['ネコ宅急便コンパクト', 'いいえ'], ['ネコ宅急便', 'いいえ'], ['ゆうパケット', 'はい'], ['ゆうパック', 'はい'],
+    ['ゆうパケットポストmini', 'いいえ'], ['ゆうパケットプラス', 'いいえ'], ['受け取り後決済サービス', 'いいえ'], ['海外発送', 'いいえ']
+  ];
+  const AUCTOWN_ORDER = ['カテゴリ', 'タイトル', '説明', '開始価格', '即決価格', '個数', '開催期間', '終了時間', '@画像', '商品発送元の都道府県', '商品発送元の市区町村',
+    '送料負担', '代金支払い', 'Yahoo!かんたん決済', 'かんたん取引', '商品代引', '商品の状態', '返品の可否', '入札者評価制限', '悪い評価の割合での制限',
+    '入札者認証制限', '自動延長', '早期終了', '値下げ交渉', '自動再出品', '自動値下げ', '送料固定', 'ネコポス', 'ネコ宅急便コンパクト', 'ネコ宅急便',
+    'ゆうパケット', 'ゆうパック', 'ゆうパケットポストmini', 'ゆうパケットプラス', '発送までの日数', '受け取り後決済サービス', '海外発送'];
+  const AUCTOWN_ALIAS = { 'yahoo!簡単決済': 'Yahoo!かんたん決済', 'Yahoo!簡単決済': 'Yahoo!かんたん決済', '悪い評価の割合で制限': '悪い評価の割合での制限' };
   /** items = [{no,title,desc,catId,startPrice,buyPrice,duration,shipDays,yahooCondition,condition,returnable, photos:[ファイル名…]}] */
   function buildAuctownCsv(items, s) {
-    const nImg = Math.max(1, ...items.map(it => (it.photos || []).length));
-    const fixed = s.auctownFixed || [];
-    const head = ['カテゴリ', 'タイトル', '説明', '開始価格', '即決価格', '開催期間'];
-    for (let i = 1; i <= nImg; i++) head.push('画像' + i);
-    head.push('商品発送元の都道府県', '商品発送元の市区町村', '商品の状態', '商品の状態備考', '返品の可否', '発送までの日数');
-    fixed.forEach(([k]) => { if (head.indexOf(k) < 0) head.push(k); });
+    const fixed = {};
+    AUCTOWN_BASE.forEach(([k, v]) => { fixed[k] = v; });
+    (s.auctownFixed || []).forEach(([k, v]) => { fixed[AUCTOWN_ALIAS[k] || k] = v; });
+    delete fixed['商品の状態備考'];
+    const nImg = Math.max(0, ...items.map(it => (it.photos || []).length));
     const rows = items.map(it => {
       const y = String(it.yahooCondition || '');
       const byCond = AUCTOWN_COND[it.condition] || ['', ''];
-      const cond = y === '未使用' ? '新品' : (y || byCond[0] || 'やや傷や汚れあり');
       const m = String(it.shipDays || s.defaultShipDays || '').match(/(\d+)\D+(\d+)/);
-      const v = {
+      const v = Object.assign({}, fixed, {
         'カテゴリ': it.catId, 'タイトル': [...csvSafe(it.title)].slice(0, s.titleMax || 65).join(''), '説明': csvSafe(it.desc),
         '開始価格': toNum(it.startPrice), '即決価格': toNum(it.buyPrice),
         '開催期間': Math.min(7, Math.max(2, Number(toNum(it.duration)) || Number(s.defaultDuration) || 7)),
         '商品発送元の都道府県': s.shipFromPref, '商品発送元の市区町村': s.shipFromCity,
-        '商品の状態': cond, '商品の状態備考': csvSafe(byCond[1]), '返品の可否': it.returnable ? '返品可' : '返品不可',
-        '発送までの日数': m ? `${m[1]}日～${m[2]}日` : '1日～2日' // 〜(U+301C)は Shift_JIS で化けるので ～(U+FF5E)
-      };
+        '商品の状態': y === '未使用' ? '新品' : (y || byCond[0] || 'やや傷や汚れあり'), '返品の可否': it.returnable ? '返品可' : '返品不可',
+        '発送までの日数': m ? `${m[1]}日～${m[2]}日` : '1日～2日' // 〜(U+301C)は Shift_JIS で化けるので ～(U+FF5E)。ひな形もこの形
+      });
       (it.photos || []).forEach((f, i) => { v['画像' + (i + 1)] = f; });
-      fixed.forEach(([k, val]) => { if (!(k in v)) v[k] = val; });
-      return head.map(h => csvSafe(v[h]));
+      return v;
     });
-    return [head].concat(rows).map(r => r.join(',')).join('\r\n') + '\r\n';
+    const head = [];
+    AUCTOWN_ORDER.forEach(h => {
+      if (h === '@画像') { for (let i = 1; i <= nImg; i++) head.push('画像' + i); return; }
+      if ((h === '即決価格' || h === '商品発送元の市区町村') && !rows.some(v => String(v[h] || '') !== '')) return;
+      head.push(h);
+    });
+    Object.keys(fixed).forEach(k => { if (head.indexOf(k) < 0) head.push(k); });
+    return [head].concat(rows.map(v => head.map(h => csvSafe(v[h])))).map(r => r.join(',')).join('\r\n') + '\r\n';
+  }
+
+  // ============================================================
+  // ヤフオクのカテゴリ一覧（オークタウンの「全カテゴリID一覧」12/9。data/categories.tsv：ID<TAB>大分類 > … > 一番下）
+  // ============================================================
+  let _cats = null;
+  async function loadCategories() {
+    if (_cats) return _cats;
+    const res = await fetch('data/categories.tsv');
+    if (!res.ok) throw new Error('カテゴリ一覧を読めませんでした（' + res.status + '）');
+    _cats = (await res.text()).split('\n').filter(Boolean).map(l => {
+      const i = l.indexOf('\t'); const path = l.slice(i + 1);
+      return { id: l.slice(0, i), path: path, n: catNorm(path), leaf: catNorm(path.split(' > ').pop()), depth: path.split(' > ').length };
+    });
+    return _cats;
+  }
+  function catNorm(x) { return String(x || '').replace(/^オークション\s*>\s*/, '').replace(/[\s　]/g, '').toLowerCase(); }
+  /** AIのカテゴリ案（と商品名）に近いカテゴリを点数順に5つ */
+  function matchCategory(cats, aiPath, hint) {
+    const segs = String(aiPath || '').split('>').map(catNorm).filter(Boolean);
+    if (!segs.length || !cats || !cats.length) return [];
+    const full = segs.join('>');
+    const last = segs[segs.length - 1];
+    const toks = seg => seg.split(/[、・\/（）()]/).filter(t => t.length >= 2);
+    const hintToks = String(hint || '').toLowerCase().split(/[\s　\/★・、]+/).filter(t => t.length >= 2);
+    const out = [];
+    for (const c of cats) {
+      let sc = 0;
+      if (c.n === full) sc += 1000;
+      segs.forEach((seg, i) => {
+        const w = i + 1;
+        if (c.n.indexOf(seg) >= 0) sc += 10 * w;
+        else toks(seg).forEach(t => { if (c.n.indexOf(t) >= 0) sc += 3 * w; });
+      });
+      // 大分類が合うか（合わないのに一番下の名前だけ同じ、は別物のことが多い：掃除機の「スティック型」とお香の「スティック型」）
+      const top = c.n.split('>')[0];
+      const topOk = top === segs[0] || toks(segs[0]).some(t => top.indexOf(t) >= 0);
+      if (topOk) sc += 40;
+      if (c.leaf === last) sc += topOk ? 60 : 15;
+      else if (last.indexOf(c.leaf) >= 0 || c.leaf.indexOf(last) >= 0) sc += topOk ? 25 : 5;
+      hintToks.forEach(t => { if (c.leaf.indexOf(t) >= 0) sc += 5; });
+      sc -= Math.abs(c.depth - segs.length) * 2;
+      if (sc > 0) out.push({ id: c.id, path: c.path, score: sc, topOk: topOk, leafOk: c.leaf === last });
+    }
+    return out.sort((a, b) => b.score - a.score).slice(0, 5);
+  }
+  /** 自動で入れてよいほど近いか（一番下の名前が合っている） */
+  async function autoCategory(aiPath, hint) {
+    try {
+      const m = matchCategory(await loadCategories(), aiPath, hint);
+      // 自動で入れるのは、大分類も一番下の名前も合うときだけ（それ以外は詳細画面の「候補」で選ぶ）
+      return m[0] && m[0].topOk && m[0].leafOk ? m[0] : null;
+    } catch (e) { return null; }
   }
 
   const API = {
@@ -1156,7 +1227,7 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, setupSheets: setupSheets, onLoginNeeded: null,
     apiInit, apiListItems, apiGetItem, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
     apiMarkListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiAddPhotos, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
-    getSettings, auctownProblems, buildAuctownCsv,
+    getSettings, auctownProblems, buildAuctownCsv, loadCategories, matchCategory, autoCategory,
     _test: { colL, toNum, yen, folderName, parseJsonLoose, addHistoryText, isTrue }
   };
   window.API = API;
