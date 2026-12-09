@@ -124,7 +124,7 @@ global.fetch = async (url, opts = {}) => {
   }
   if (u.host === 'www.googleapis.com') {
     if (u.pathname === '/drive/v3/files' && method === 'GET') return res(200, { files: driveQuery(u.searchParams.get('q')) });
-    if (u.pathname === '/drive/v3/files' && method === 'POST') { const b = JSON.parse(opts.body); const id = 'F' + (++fileSeq); files[id] = { id, name: b.name, mimeType: b.mimeType, parents: b.parents }; return res(200, { id }); }
+    if (u.pathname === '/drive/v3/files' && method === 'POST') { const b = JSON.parse(opts.body); const id = 'F' + (++fileSeq); files[id] = { id, name: b.name, mimeType: b.mimeType, parents: b.parents, description: b.description }; return res(200, { id }); }
     if (u.pathname === '/upload/drive/v3/files') {
       const text = await opts.body.text();
       const meta = JSON.parse(text.match(/\r\n\r\n(\{.*?\})\r\n/)[1]);
@@ -139,7 +139,7 @@ global.fetch = async (url, opts = {}) => {
         if (add) f.parents = (f.parents || []).filter(p => !(rm || '').split(',').includes(p)).concat([add]);
         return res(200, {}); }
       if (u.searchParams.get('alt') === 'media') return res(200, new Blob(['jpegdata'], { type: 'image/jpeg' }));
-      return res(200, { parents: f.parents });
+      return res(200, { id: f.id, name: f.name, parents: f.parents, description: f.description, modifiedTime: f.modifiedTime, trashed: !!f.trashed });
     }
   }
   throw new Error('想定外の呼び出し: ' + method + ' ' + url);
@@ -166,8 +166,18 @@ const ok = (label) => console.log('OK  ' + label);
   ok('シート準備は2回目に何も足さない');
 
   geminiCalls.length = 0;
-  const origId = await API.apiSaveOriginals([new Blob(['raw1'], { type: 'image/jpeg' }), new Blob(['raw2'], { type: 'image/jpeg' })]);
-  assert(/^受付中_/.test(files[origId].name) && files[origId].parents[0] === 'PARENT', '元の写真は先に親フォルダの「受付中_」へ');
+  const origId = await API.apiSaveOriginals([new Blob(['raw1'], { type: 'image/jpeg' }), new Blob(['raw2'], { type: 'image/jpeg' })], { condition: '未使用', memo: '箱あり' });
+  let inbox = await API.apiListInbox();
+  assert.strictEqual(inbox.length, 1); assert.strictEqual(inbox[0].state, '待ち'); assert.strictEqual(inbox[0].meta.memo, '箱あり', '状態・メモは説明欄に');
+  assert.strictEqual(await API.apiClaimInbox(origId), true); assert(/^処理中_/.test(files[origId].name), '始めたら「処理中_」');
+  assert.strictEqual(await API.apiClaimInbox(origId), false, '二重に始めない');
+  assert.strictEqual((await API.apiInboxFiles(origId)).length, 2, '元の写真2枚を読み込める');
+  await API.apiInboxError(origId, 'テストの失敗'); inbox = await API.apiListInbox();
+  assert.strictEqual(inbox[0].state, 'エラー'); assert.strictEqual(inbox[0].error, 'テストの失敗');
+  await API.apiInboxRetry(origId); assert(/^受付中_/.test(files[origId].name), 'もう一度で「受付中_」に戻る');
+  assert.strictEqual(await API.apiClaimInbox(origId), true);
+  ok('受付（受付中→処理中→エラー→もう一度・二重に始めない）');
+  assert.strictEqual(files[origId].parents[0], 'PARENT', '受付は親フォルダの下');
   assert.strictEqual(Object.values(files).filter(f => f.parents && f.parents.includes(origId)).length, 2);
   const item = await API.apiRegisterItem({ originalsFolderId: origId, images: [img(1), img(2)], condition: '未使用', memo: '箱あり', returnable: true, smartphone: false, addUrl: 'https://example.com/p', template: '自動', startPrice: '1,500', buyPrice: '' });
   assert.strictEqual(item.no, 'G0002');

@@ -349,10 +349,10 @@
     const url = `${DRIVE}?q=${encodeURIComponent(qStr)}&fields=${encodeURIComponent('files(' + (fields || 'id,name,mimeType,parents') + ')')}&orderBy=name&pageSize=200&supportsAllDrives=true&includeItemsFromAllDrives=true`;
     return (await gjson(url)).files || [];
   }
-  async function createFolder(name, parentId) {
+  async function createFolder(name, parentId, description) {
     const j = await gjson(`${DRIVE}?fields=id&supportsAllDrives=true`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: name, mimeType: 'application/vnd.google-apps.folder', parents: [parentId] })
+      body: JSON.stringify(Object.assign({ name: name, mimeType: 'application/vnd.google-apps.folder', parents: [parentId] }, description ? { description: description } : {}))
     });
     return j.id;
   }
@@ -772,18 +772,75 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
    * 新規登録：写真 → 解析 → フォルダ作成・保存 → 台帳に1行 → 出品文まで作る
    * payload = {images:[{name,mime,data}], condition, memo, returnable, smartphone, addUrl, template, startPrice, buyPrice}
    */
-  /**
-   * 撮ったままの元の写真を、AI の処理より先にドライブへ保存する（失敗しても写真が残るように）
-   * 親フォルダの下に「受付中_日時」を作る。登録がうまくいったら、商品フォルダの中へ移して「元の写真」にする
-   */
-  async function apiSaveOriginals(files) {
-    const id = await createFolder(`受付中_${stampText()}`, need('folderId'));
+  // ============================================================
+  // 受付（スマホは撮って上げるだけ。整える・AI・登録はパソコンが開いたときにまとめて）
+  // 親フォルダの下に「受付中_日時」→ 処理を始めたら「処理中_日時」→ 登録できたら商品フォルダの中の「元の写真」
+  // 失敗したら「エラー_日時」。状態・メモなどはフォルダの説明欄に JSON で持つ
+  // ============================================================
+  const INBOX = { WAIT: '受付中_', WORK: '処理中_', ERR: 'エラー_' };
+  const INBOX_STALE_MS = 15 * 60 * 1000; // 処理中のまま15分たったら、途中で閉じたとみなしてやり直す
+  function inboxStamp(name) { return String(name).replace(/^(受付中|処理中|エラー)_/, ''); }
+  function readMeta(desc) { try { return JSON.parse(desc || '{}') || {}; } catch (e) { return {}; } }
+
+  /** 撮ったままの元の写真と、状態・メモなどを「受付中_日時」に保存する（AI の処理より先。失敗しても写真が残る） */
+  async function apiSaveOriginals(files, meta) {
+    const m = Object.assign({}, meta || {}); delete m.images;
+    m.count = files.length; m.savedAt = nowText();
+    const id = await createFolder(INBOX.WAIT + stampText(), need('folderId'), JSON.stringify(m));
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       const ext = (String(f.name || '').match(/\.[A-Za-z0-9]+$/) || ['.jpg'])[0];
       await uploadFile(id, `元_${String(i + 1).padStart(2, '0')}${ext}`, f);
     }
     return id;
+  }
+  /** 受付中・処理中・エラーの一覧（古い順） */
+  async function apiListInbox() {
+    const parent = need('folderId');
+    const out = [];
+    for (const [state, prefix] of [['待ち', INBOX.WAIT], ['処理中', INBOX.WORK], ['エラー', INBOX.ERR]]) {
+      const fs = await driveList(`'${parent}' in parents and mimeType='application/vnd.google-apps.folder' and name contains '${prefix}' and trashed=false`, 'id,name,description,modifiedTime');
+      fs.filter(f => f.name.startsWith(prefix)).forEach(f => {
+        const meta = readMeta(f.description);
+        const stale = state === '処理中' && f.modifiedTime && Date.now() - Date.parse(f.modifiedTime) > INBOX_STALE_MS;
+        out.push({ id: f.id, name: f.name, state: stale ? '待ち' : state, meta: meta, error: meta.error || '' });
+      });
+    }
+    return out.sort((a, b) => inboxStamp(a.name).localeCompare(inboxStamp(b.name)));
+  }
+  /** 処理を始める印（フォルダ名を「処理中_」に）。ほかの端末がすでに始めていたら false */
+  async function apiClaimInbox(id) {
+    const f = await gjson(`${DRIVE}/${encodeURIComponent(id)}?fields=name,modifiedTime,trashed&supportsAllDrives=true`);
+    if (!f || f.trashed || !f.name) return false;
+    const stale = f.name.startsWith(INBOX.WORK) && f.modifiedTime && Date.now() - Date.parse(f.modifiedTime) > INBOX_STALE_MS;
+    if (!f.name.startsWith(INBOX.WAIT) && !stale) return false;
+    await gjson(`${DRIVE}/${encodeURIComponent(id)}?fields=id&supportsAllDrives=true`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: INBOX.WORK + inboxStamp(f.name) })
+    });
+    return true;
+  }
+  /** 受付の元の写真をこのブラウザに読み込む */
+  async function apiInboxFiles(id) {
+    const list = await sortedImageFiles(id);
+    const out = [];
+    for (const f of list) { const b = await fileBlob(f.id); out.push(new File([b], f.name, { type: b.type || f.mimeType || 'image/jpeg' })); }
+    return out;
+  }
+  /** 失敗したら「エラー_」にして、理由を説明欄に残す */
+  async function apiInboxError(id, message) {
+    const f = await gjson(`${DRIVE}/${encodeURIComponent(id)}?fields=name,description&supportsAllDrives=true`);
+    const meta = readMeta(f.description); meta.error = String(message || '').slice(0, 500); meta.failedAt = nowText();
+    await gjson(`${DRIVE}/${encodeURIComponent(id)}?fields=id&supportsAllDrives=true`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: INBOX.ERR + inboxStamp(f.name), description: JSON.stringify(meta) })
+    });
+  }
+  /** エラーの受付を、もう一度「受付中_」に戻す */
+  async function apiInboxRetry(id) {
+    const f = await gjson(`${DRIVE}/${encodeURIComponent(id)}?fields=name,description&supportsAllDrives=true`);
+    const meta = readMeta(f.description); delete meta.error;
+    await gjson(`${DRIVE}/${encodeURIComponent(id)}?fields=id&supportsAllDrives=true`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: INBOX.WAIT + inboxStamp(f.name), description: JSON.stringify(meta) })
+    });
   }
 
   async function apiRegisterItem(payload) {
@@ -1254,7 +1311,7 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
   const API = {
     unlockKey,
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, setupSheets: setupSheets, onLoginNeeded: null,
-    apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
+    apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiListInbox, apiClaimInbox, apiInboxFiles, apiInboxError, apiInboxRetry, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
     apiMarkListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiAddPhotos, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
     getSettings, auctownProblems, buildAuctownCsv, loadCategories, matchCategory, autoCategory,
     _test: { colL, toNum, yen, folderName, parseJsonLoose, addHistoryText, isTrue }

@@ -455,6 +455,7 @@ async function loadAll() {
     });
     renderCondChips(); renderTplChips(); renderStatusChips(); renderList();
     loginState();
+    if (init.ready && init.loggedIn) startInboxWatch();
     if (!init.ready) { showTab('settings'); showMsg('はじめに「設定」でスプレッドシートID・写真の親フォルダID・GoogleのクライアントID・Gemini APIキーを入れてください。', 'info'); }
     else if (!init.loggedIn) showMsg('右上の「Googleにログイン」を押してください。', 'info');
     else if (!init.hasKey) showMsg('Gemini APIキーが読めません。ページを読み込み直して、パスワードを入れ直してください。');
@@ -764,6 +765,10 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) camStopStream(); else camStart();
 });
 
+// スマホ（指で操作する小さい画面）か。スマホは撮って上げるだけ、パソコンは受付をまとめて処理する
+const IS_PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 820;
+let inboxRunning = false, inboxTimer = null;
+
 async function runQueue() {
   if (queueRunning) return;
   queueRunning = true;
@@ -772,22 +777,62 @@ async function runQueue() {
     if (!q) break;
     q.state = '処理中'; renderQueue();
     try {
-      // 元の写真を先にドライブへ（AIなどで失敗しても写真が残る。「もう一度」のときは上げ直さない）
-      if (!q.origId) { q.step = '元の写真をドライブに保存中'; renderQueue(); q.origId = await call('apiSaveOriginals', q.files); }
+      if (q.inbox) {
+        // ドライブの受付から読み込む（スマホで撮ったもの、やり直し）
+        if (!(await call('apiClaimInbox', q.origId))) { q.state = 'ほかの端末で処理中'; renderQueue(); continue; }
+        q.step = '元の写真を読み込み中'; renderQueue();
+        q.files = await call('apiInboxFiles', q.origId);
+        if (!q.files.length) throw new Error('受付のフォルダに写真がありません');
+      } else if (!q.origId) {
+        // このブラウザで撮ったもの：まず元の写真と状態・メモを受付に上げる（ここで写真は安全）
+        q.step = '元の写真をドライブに保存中'; renderQueue();
+        q.origId = await call('apiSaveOriginals', q.files, q.payload);
+        if (IS_PHONE && !q.processHere) { q.state = '受付済'; q.files = null; renderQueue(); continue; }
+        if (!(await call('apiClaimInbox', q.origId))) { q.state = 'ほかの端末で処理中'; renderQueue(); continue; }
+      }
       const images = await resizeAll(q.files, t => { q.step = t; renderQueue(); });
       q.step = 'AIが読み取り・出品文を作成中'; renderQueue();
-      const item = await call('apiRegisterItem', Object.assign({ images: images, originalsFolderId: q.origId }, q.payload));
+      const item = await call('apiRegisterItem', Object.assign({}, q.payload, { images: images, originalsFolderId: q.origId }));
       q.state = '完了'; q.no = item.no; q.name = item.name;
       q.files = null; // メモリを空ける
       await refreshList();
     } catch (e) {
       q.state = 'エラー'; q.error = errText(e);
+      if (q.origId) { try { await call('apiInboxError', q.origId, q.error); q.inboxErr = true; } catch (e2) {} }
     }
     renderQueue();
   }
   queueRunning = false;
   const done = QUEUE.filter(x => x.state === '完了').length;
   if (done) toast('順番待ちの処理が終わりました');
+  if (IS_PHONE && QUEUE.some(x => x.state === '受付済')) toast('ドライブに上げました。パソコンでツールを開くと、出品文まで自動で作ります');
+}
+
+/** ドライブの受付中を見て、まだ順番待ちにないものを入れて処理する（パソコンは開いたら自動・2分ごと。スマホはボタン） */
+async function checkInbox(processHere) {
+  if (inboxRunning || !API.loggedIn()) return;
+  inboxRunning = true;
+  try {
+    const list = await call('apiListInbox');
+    STATE.inbox = list;
+    list.forEach(r => {
+      if (QUEUE.some(q => q.origId === r.id)) return;
+      if (r.state !== '待ち' && r.state !== 'エラー') return;
+      const m = r.meta || {};
+      QUEUE.push({ id: ++queueSeq, inbox: true, origId: r.id, payload: m, state: r.state === 'エラー' ? 'エラー' : (processHere ? '待ち' : '受付中'),
+        error: r.error, inboxErr: r.state === 'エラー',
+        label: (m.condition || '状態なし') + (m.memo ? '／' + String(m.memo).slice(0, 20) : '') + `（写真${m.count || '?'}枚・${m.savedAt || ''}）` });
+    });
+    if (processHere) QUEUE.forEach(q => { if (q.state === '受付中' || q.state === '受付済') { q.state = '待ち'; q.inbox = true; } });
+    renderQueue();
+    if (processHere) runQueue();
+  } catch (e) { /* 受付が見られなくても他の操作は続ける */ }
+  inboxRunning = false;
+}
+function startInboxWatch() {
+  if (IS_PHONE) { checkInbox(false); return; }
+  checkInbox(true);
+  if (!inboxTimer) inboxTimer = setInterval(() => checkInbox(true), 2 * 60 * 1000);
 }
 
 function renderQueue() {
@@ -796,6 +841,11 @@ function renderQueue() {
   const waiting = QUEUE.filter(q => q.state === '待ち' || q.state === '処理中').length;
   badge.classList.toggle('hidden', waiting === 0);
   badge.textContent = `処理中 ${waiting}件`;
+  const inboxN = QUEUE.filter(q => q.state === '受付中' || q.state === '受付済').length;
+  let ph = $('processHere');
+  if (!ph) { ph = document.createElement('button'); ph.id = 'processHere'; ph.className = 'btn wide'; ph.style.marginTop = '8px'; ph.onclick = () => checkInbox(true); card.appendChild(ph); }
+  ph.classList.toggle('hidden', !(IS_PHONE && inboxN));
+  ph.textContent = `受付 ${inboxN}件をこのスマホで処理する（パソコンで開けば自動で処理されます）`;
   box.innerHTML = '';
   QUEUE.slice().reverse().forEach(q => {
     const row = document.createElement('div'); row.className = 'q';
@@ -811,7 +861,11 @@ function renderQueue() {
     }
     if (q.state === 'エラー') {
       const b = document.createElement('button'); b.className = 'btn sm'; b.textContent = 'もう一度';
-      b.onclick = () => { q.state = '待ち'; q.error = ''; renderQueue(); runQueue(); }; right.appendChild(b);
+      b.onclick = async () => {
+        if (q.inboxErr) { try { await call('apiInboxRetry', q.origId); } catch (e) { showMsg(errText(e)); return; } q.inboxErr = false; q.inbox = true; }
+        q.state = '待ち'; q.error = ''; renderQueue(); runQueue();
+      };
+      right.appendChild(b);
     }
     if (q.state === '完了' || q.state === 'エラー') {
       const x = document.createElement('button'); x.className = 'btn sm'; x.textContent = '✕';
