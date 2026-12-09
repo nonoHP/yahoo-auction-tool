@@ -1175,6 +1175,18 @@ function pickedPhotos(no, files) {
   if (!Array.isArray(order) || !order.length) order = files.slice(0, YAHOO.MAX_PHOTOS).map((_, i) => i);
   return order.filter(i => i < files.length).slice(0, YAHOO.MAX_PHOTOS).map(i => files[i]);
 }
+// ZIP に入れる写真：昔の元写真など大きいもの（1.5MB超か長い辺1200px超）は 1200px の JPEG に縮める（無料プランは1回30MBまで）
+async function zipImage(f) {
+  try {
+    const bmp = await createImageBitmap(f);
+    const long = Math.max(bmp.width, bmp.height);
+    if (f.size <= 1.5 * 1024 * 1024 && long <= YAHOO.MAX_SIDE) return f;
+    const k = Math.min(1, YAHOO.MAX_SIDE / long);
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    return await new Promise(r => c.toBlob(b => r(b || f), 'image/jpeg', 0.88));
+  } catch (e) { return f; }
+}
 async function makeAuctownZip() {
   if (!window.Encoding || !window.JSZip) { showMsg('部品を読み込めませんでした。ページを読み込み直してください'); return; }
   const list = STATE.items.filter(it => it.status === '生成済');
@@ -1191,8 +1203,9 @@ async function makeAuctownZip() {
       if (!SHARE[it.no]) SHARE[it.no] = await call('apiGetPhotoFiles', it.no);
       const files = pickedPhotos(it.no, SHARE[it.no]);
       it.photos = files.map((_, k) => `${it.no}_${String(k + 1).padStart(2, '0')}.jpg`);
-      it.files = files;
-      it.size = files.reduce((a, f) => a + f.size, 0);
+      it.files = [];
+      for (const f of files) it.files.push(await zipImage(f));
+      it.size = it.files.reduce((a, f) => a + f.size, 0);
       ok.push(it);
     }
     if (!ok.length) { busy(''); showMsg('ZIP にできる商品がありませんでした。\n' + ng.join('\n')); return; }
