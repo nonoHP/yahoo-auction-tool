@@ -1177,7 +1177,7 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
     if (_cats) return _cats;
     const res = await fetch('data/categories.tsv');
     if (!res.ok) throw new Error('カテゴリ一覧を読めませんでした（' + res.status + '）');
-    _cats = (await res.text()).split('\n').filter(Boolean).map(l => {
+    _cats = (await res.text()).split(/\r?\n/).filter(Boolean).map(l => {
       const i = l.indexOf('\t'); const path = l.slice(i + 1);
       return { id: l.slice(0, i), path: path, n: catNorm(path), leaf: catNorm(path.split(' > ').pop()), depth: path.split(' > ').length };
     });
