@@ -75,6 +75,10 @@
   /* カメラ撮影モード */
   .cam { position:fixed; inset:0; z-index:60; background:#000; color:#fff; display:flex; flex-direction:column; }
   .cam video { flex:1; min-height:0; width:100%; object-fit:contain; background:#000; }
+  .camWarn { position:absolute; top:52px; left:10px; right:10px; z-index:2; background:#c62828; color:#fff; border-radius:12px; padding:10px 12px; font-size:14px; font-weight:600; }
+  .camWarn.soon { background:#ef6c00; }
+  .camWarn button { margin-top:6px; width:100%; background:#fff; color:#c62828; border:none; border-radius:8px; padding:8px; font-weight:700; font-size:14px; }
+  .camWarn.soon button { color:#ef6c00; }
   .camTop { position:absolute; top:0; left:0; right:0; display:flex; justify-content:space-between; align-items:center; padding:10px 12px; background:linear-gradient(rgba(0,0,0,.6),transparent); font-size:15px; }
   .camPanel { background:rgba(0,0,0,.85); padding:8px 10px calc(12px + env(safe-area-inset-bottom)); }
   .camPanel .chip { background:transparent; color:#fff; border-color:#888; padding:5px 10px; font-size:13px; }
@@ -129,7 +133,7 @@
   .links a { color:var(--main); }
   .msg { border-radius:12px; } .msg.info { background:#e5f0ff; color:#003e7a; }
   #toast { background:rgba(29,29,31,.9); }
-  body:has(#cam:not(.hidden)) #toast { top:60px; bottom:auto; max-width:90%; text-align:center; } /* カメラ中はシャッターに重ねない */
+  body:has(#cam:not(.hidden)) #toast { top:150px; bottom:auto; max-width:90%; text-align:center; } /* カメラ中はシャッターに重ねない */
   details summary { color:var(--main); }
   .picker { position:fixed; inset:0; z-index:70; background:#f5f5f7; display:flex; flex-direction:column; }
   .pickHead { padding:14px 16px; font-size:14px; font-weight:600; background:#fff; border-bottom:1px solid var(--line); }
@@ -393,6 +397,7 @@
   <video id="camVideo" playsinline autoplay muted></video>
   <div class="camFlash" id="camFlash"></div>
   <div class="camTop"><span id="camInfo"></span><button class="camBtnTop" onclick="camClose()">終了</button></div>
+  <div class="camWarn hidden" id="camWarn"><div id="camWarnText"></div><button id="camWarnBtn" onclick="loginAndResend()"></button></div>
   <div class="camPanel">
     <div class="chips" id="camCond"></div>
     <input type="text" id="camMemo" placeholder="ひとことメモ（例：通電確認済み・箱なし）なくてもよい">
@@ -531,7 +536,8 @@ function loginState() {
   b.classList.toggle('need', !ok);
 }
 async function login() {
-  try { await API.signIn(); showMsg(''); loginState(); await loadAll(); }
+  try { await API.signIn(); showMsg(''); loginState(); await loadAll();
+    if (SHOOT) { const f = QUEUE.filter(q => q.state === 'エラー'); for (const q of f) { try { await retryItem(q); } catch (e) {} } runQueue(); } }
   catch (e) { showMsg(errText(e)); }
 }
 function fillSettings() { $('cEnhance').checked = !!API.cfg().enhance; $('cAutoEdit').checked = API.cfg().autoEdit !== false; }
@@ -548,7 +554,7 @@ async function prepareSheets() {
 }
 
 window.addEventListener('beforeunload', (e) => {
-  if (QUEUE.some(q => q.state === '待ち' || q.state === '処理中')) { e.preventDefault(); e.returnValue = ''; }
+  if (QUEUE.some(q => q.state === '待ち' || q.state === '処理中' || (SHOOT && q.state === 'エラー' && !q.origId))) { e.preventDefault(); e.returnValue = ''; } // 撮影ページの送れていない写真は閉じると消える
 });
 
 function showTab(name) {
@@ -698,8 +704,9 @@ async function autoEditImage(file, index) {
   return { name: String(index + 1).padStart(2, '0') + '_' + base + '.jpg', mime: 'image/jpeg', data: toJpeg(c, 0.9) };
 }
 
-function enqueue() {
+async function enqueue() {
   if (!PHOTOS.length) { showMsg('写真を選んでください。'); return; }
+  if (!(await ensureLogin())) return;
   if (!STATE.cond && !$('memo').value.trim()) {
     if (!confirm('状態が選ばれていません。このまま登録しますか？')) return;
   }
@@ -747,6 +754,7 @@ async function camOpen() {
     showMsg('この端末・ブラウザではツールの中でカメラを開けません。「ファイルを選択」からカメラで撮ってください。');
     return;
   }
+  if (!(await ensureLogin())) return;
   CAM.shots = []; CAM.cond = ''; CAM.done = 0; $('camMemo').value = '';
   $('cam').classList.remove('hidden');
   renderCam();
@@ -769,6 +777,7 @@ function camStopStream() {
   CAM.stream = null;
 }
 function renderCam() {
+  renderCamWarn();
   $('camInfo').textContent = `${CAM.done + 1}品目・${CAM.shots.length}枚` + (CAM.done ? `（保存済み ${CAM.done}品）` : '');
   renderChips('camCond', STATE.conditions, CAM.cond, c => { CAM.cond = (CAM.cond === c ? '' : c); renderCam(); });
   const box = $('camShots'); box.innerHTML = '';
@@ -920,7 +929,42 @@ function renderHome() {
   $('btnTidy').firstChild.textContent = running ? `整理しています（残り ${running}件）` : '整理を実行';
 }
 
+async function retryItem(q) {
+  if (q.inboxErr) { await call('apiInboxRetry', q.origId); q.inboxErr = false; q.inbox = true; }
+  q.state = '待ち'; q.error = ''; renderQueue();
+}
+
+// ---------- 撮影ページのログイン（カメラの前に必ずログイン・切れそうなら知らせる・送れなかったら送り直す） ----------
+async function ensureLogin() {
+  if (API.loggedIn()) return true;
+  try { await API.signIn(); loginState(); showMsg(''); return true; }
+  catch (e) { showMsg('先に Google にログインしてください（ログインしないとドライブに送れません）：' + errText(e)); return false; }
+}
+async function loginAndResend() {
+  try { await API.signIn(); loginState(); }
+  catch (e) { toast(errText(e)); return; }
+  const failed = QUEUE.filter(q => q.state === 'エラー');
+  for (const q of failed) { try { await retryItem(q); } catch (e) {} }
+  runQueue(); renderCamWarn();
+  if (failed.length) toast(`ログインしました。送れていなかった${failed.length}件を送り直します`); else toast('ログインし直しました');
+}
+const LOGIN_SOON = 10 * 60 * 1000; // 残り10分で知らせる
+function renderCamWarn() {
+  if (!SHOOT) return;
+  const box = $('camWarn'); if (!box) return;
+  const failed = QUEUE.filter(q => q.state === 'エラー').length;
+  const left = API.loginLeft();
+  let text = '', btn = '', soon = false;
+  if (failed) { text = `⚠ 送れていません（${failed}件）。写真はこの画面を閉じるまで残っています`; btn = 'ログインして送り直す'; }
+  else if (!left) { text = '⚠ Google のログインが切れています。このままだと送れません'; btn = 'ログインする'; }
+  else if (left < LOGIN_SOON) { text = `Google のログインがあと${Math.max(1, Math.ceil(left / 60000))}分で切れます`; btn = '今ログインし直す（1時間のびる）'; soon = true; }
+  box.classList.toggle('hidden', !text); box.classList.toggle('soon', soon);
+  $('camWarnText').textContent = text; $('camWarnBtn').textContent = btn;
+}
+setInterval(renderCamWarn, 30 * 1000);
+
 function renderQueue() {
+  renderCamWarn();
   const card = $('queueCard'), box = $('queueList'), badge = $('queueBadge');
   card.classList.toggle('hidden', QUEUE.length === 0);
   const waiting = QUEUE.filter(q => q.state === '待ち' || q.state === '処理中').length;
@@ -942,10 +986,7 @@ function renderQueue() {
     }
     if (q.state === 'エラー') {
       const b = document.createElement('button'); b.className = 'btn sm'; b.textContent = 'もう一度';
-      b.onclick = async () => {
-        if (q.inboxErr) { try { await call('apiInboxRetry', q.origId); } catch (e) { showMsg(errText(e)); return; } q.inboxErr = false; q.inbox = true; }
-        q.state = '待ち'; q.error = ''; renderQueue(); runQueue();
-      };
+      b.onclick = () => retryItem(q).then(() => runQueue()).catch(e => showMsg(errText(e)));
       right.appendChild(b);
     }
     if (q.state === '完了' || q.state === 'エラー' || q.state === '送信済') {

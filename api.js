@@ -138,6 +138,8 @@
   try { const t = JSON.parse(sessionStorage.getItem(TOKEN_KEY) || 'null'); if (t && t.exp > Date.now()) { token = t.token; tokenExp = t.exp; } } catch (e) {}
 
   function loggedIn() { return !!token && Date.now() < tokenExp; }
+  /** ログインが切れるまでの残り（ミリ秒。ログインしていなければ 0） */
+  function loginLeft() { return loggedIn() ? tokenExp - Date.now() : 0; }
 
   function signIn() {
     return new Promise((resolve, reject) => {
@@ -786,12 +788,17 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
   async function apiSaveOriginals(files, meta) {
     const m = Object.assign({}, meta || {}); delete m.images;
     m.count = files.length; m.savedAt = nowText();
-    const id = await createFolder(INBOX.WAIT + stampText(), need('folderId'), JSON.stringify(m));
+    // 上げている間は「送信中_」。全部上げ終わってから「受付中_」にする（途中で切れたものを整理で拾わない）
+    const stamp = stampText();
+    const id = await createFolder('送信中_' + stamp, need('folderId'), JSON.stringify(m));
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       const ext = (String(f.name || '').match(/\.[A-Za-z0-9]+$/) || ['.jpg'])[0];
       await uploadFile(id, `元_${String(i + 1).padStart(2, '0')}${ext}`, f);
     }
+    await gjson(`${DRIVE}/${encodeURIComponent(id)}?fields=id&supportsAllDrives=true`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: INBOX.WAIT + stamp })
+    });
     return id;
   }
   /** 受付中・処理中・エラーの一覧（古い順） */
@@ -1329,7 +1336,7 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
 
   const API = {
     unlockKey,
-    cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, setupSheets: setupSheets, onLoginNeeded: null,
+    cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, loginLeft: loginLeft, setupSheets: setupSheets, onLoginNeeded: null,
     apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiListInbox, apiClaimInbox, apiInboxFiles, apiInboxError, apiInboxRetry, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
     apiMarkListed, apiApprove, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiAddPhotos, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
     getSettings, auctownProblems, buildAuctownCsv, loadCategories, matchCategory, autoCategory,
