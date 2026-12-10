@@ -79,7 +79,9 @@
   .camPanel { background:rgba(0,0,0,.85); padding:8px 10px calc(12px + env(safe-area-inset-bottom)); }
   .camPanel .chip { background:transparent; color:#fff; border-color:#888; padding:5px 10px; font-size:13px; }
   .camPanel .chip.on { background:var(--main); border-color:var(--main); }
-  .camPanel input { background:#222; color:#fff; border-color:#555; margin-top:6px; padding:7px 9px; font-size:14px; }
+  .camRet { display:flex; align-items:center; gap:6px; margin-top:6px; font-size:14px; }
+  .camRet input { width:20px; height:20px; margin:0; }
+  .camPanel input[type=text] { background:#222; color:#fff; border-color:#555; margin-top:6px; padding:7px 9px; font-size:14px; }
   .camShots { display:flex; gap:6px; overflow-x:auto; margin:8px 0; min-height:56px; }
   .camShots img { width:56px; height:56px; object-fit:cover; border-radius:6px; flex:none; border:1px solid #555; }
   .camBtns { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:10px; }
@@ -127,6 +129,7 @@
   .links a { color:var(--main); }
   .msg { border-radius:12px; } .msg.info { background:#e5f0ff; color:#003e7a; }
   #toast { background:rgba(29,29,31,.9); }
+  body:has(#cam:not(.hidden)) #toast { top:60px; bottom:auto; max-width:90%; text-align:center; } /* カメラ中はシャッターに重ねない */
   details summary { color:var(--main); }
   .picker { position:fixed; inset:0; z-index:70; background:#f5f5f7; display:flex; flex-direction:column; }
   .pickHead { padding:14px 16px; font-size:14px; font-weight:600; background:#fff; border-bottom:1px solid var(--line); }
@@ -207,14 +210,15 @@
     </div>
 
     <div class="card">
-      <h2>① 写真を選ぶ</h2>
-      <button class="btn main wide" style="margin-bottom:10px" onclick="camOpen()">📷 カメラで撮る<span class="subl">撮り終えたら自動で保存して、次の商品へ</span></button>
+      <h2>写真を撮る・選ぶ</h2>
+      <button class="btn main wide" style="margin-bottom:10px" onclick="camOpen()">📷 カメラで撮る<span class="subl">1商品ずつ、撮る → 状態・メモ → 「保存して次へ」。何商品でも続けて撮れます</span></button>
+      <label class="lb">アルバムにある写真を使うとき（1商品分を選ぶ）</label>
       <input type="file" id="photos" accept="image/*" multiple>
       <div class="thumbs" id="photoPreview"></div>
       <div class="count" id="photoCount"></div>
     </div>
-    <div class="card">
-      <h2>② 状態を選ぶ</h2>
+    <div class="card hidden" id="fileForm">
+      <h2>選んだ写真の商品の状態</h2>
       <div class="chips" id="condChips"></div>
       <label class="lb">気づいたこと（付属品・傷・動作確認など）</label>
       <textarea id="memo" rows="3" placeholder="例：通電確認済み。箱なし。ケーブル1本付属"></textarea>
@@ -234,7 +238,7 @@
         <input type="text" id="addUrl" placeholder="https://">
       </details>
     </div>
-    <button class="btn main wide" id="btnRegister" onclick="enqueue()">送る<span class="subl">ドライブの「受付中」に入ります。出品文はとりまとめページで作ります</span></button>
+    <button class="btn main wide hidden" id="btnRegister" onclick="enqueue()">送る<span class="subl">ドライブの「受付中」に入ります。出品文はとりまとめページで作ります</span></button>
   </section>
 
   <!-- ===== 一覧 ===== -->
@@ -392,6 +396,7 @@
   <div class="camPanel">
     <div class="chips" id="camCond"></div>
     <input type="text" id="camMemo" placeholder="ひとことメモ（例：通電確認済み・箱なし）なくてもよい">
+    <label class="camRet"><input type="checkbox" id="camReturn">返品可にする（チェックしなければ返品不可）</label>
     <div class="camShots" id="camShots"></div>
     <div class="camBtns">
       <button class="btn" onclick="camUndo()">1枚消す</button>
@@ -583,8 +588,11 @@ function renderTplChips() {
   });
 }
 
+// 状態・メモ・「送る」は、アルバムから写真を選んだときだけ出す（カメラはカメラの画面で商品ごとに選ぶ）
+function syncFileForm() { ['fileForm', 'btnRegister'].forEach(id => $(id).classList.toggle('hidden', !PHOTOS.length)); }
 $('photos').addEventListener('change', (ev) => {
   PHOTOS = Array.from(ev.target.files || []);
+  syncFileForm();
   const pv = $('photoPreview');
   pv.innerHTML = '';
   PHOTOS.slice(0, 12).forEach(f => {
@@ -707,7 +715,7 @@ function enqueue() {
     buyPrice: $('buyPrice').value
   });
   // 入力をリセットして次の商品へ
-  PHOTOS = []; STATE.cond = ''; STATE.tpl = '自動';
+  PHOTOS = []; STATE.cond = ''; STATE.tpl = '自動'; syncFileForm();
   $('photos').value = ''; $('photoPreview').innerHTML = ''; $('photoCount').textContent = '';
   ['memo', 'addUrl', 'startPrice', 'buyPrice'].forEach(id => $(id).value = '');
   ['returnable', 'smartphone'].forEach(id => $(id).checked = false);
@@ -731,7 +739,7 @@ function pushQueue(files, payload) {
 
 // ---------- カメラ撮影モード ----------
 // 撮る → 撮る → …「保存して次へ」で順番待ちに入れて、カメラは開いたまま次の商品へ。
-// 返品可・スマホ・説明文の型は、登録画面で選んである値をこの撮影の間ずっと使う。
+// 状態・メモ・返品可は商品ごとにカメラの画面で選ぶ（「保存して次へ」で空に戻る）。スマホ・説明文の型は登録画面の値を使う。
 const CAM = { stream: null, shots: [], cond: '', done: 0 };
 
 async function camOpen() {
@@ -793,7 +801,7 @@ function camNext() {
   pushQueue(CAM.shots.map(s => s.file), {
     condition: CAM.cond,
     memo: $('camMemo').value.trim(),
-    returnable: $('returnable').checked,
+    returnable: $('camReturn').checked,
     smartphone: $('smartphone').checked,
     addUrl: '',
     template: STATE.tpl,
@@ -801,7 +809,7 @@ function camNext() {
     buyPrice: ''
   });
   CAM.shots.forEach(s => URL.revokeObjectURL(s.url));
-  CAM.shots = []; CAM.cond = ''; CAM.done++; $('camMemo').value = '';
+  CAM.shots = []; CAM.cond = ''; CAM.done++; $('camMemo').value = ''; $('camReturn').checked = false;
   renderCam();
   toast(`${CAM.done}品目を送ります。次の商品をどうぞ`);
   return true;
