@@ -184,6 +184,11 @@
       <button class="btn main wide" id="btnTidy" onclick="tidyNow()" style="margin-top:8px">整理を実行<span class="subl">AIが写真を読み取り、フォルダ・スプレッドシート・出品文を作ります（終わるまでこの画面を開いておく）</span></button>
       <div id="homeQueue"></div>
     </div>
+    <div class="card hidden" id="oldCard">
+      <h2>昔の商品（ツールを使う前の行）</h2>
+      <p class="hint" id="oldText"></p>
+      <button class="btn wide" style="margin-top:8px" onclick="markOldListed()">まとめて「出品済」にする</button>
+    </div>
     <div class="card">
       <h2>② 確認・修正 → ③ 出品</h2>
       <div class="homeRow"><span>確認待ち（中身を見て直す →「出品OK」）</span><span class="row"><b id="hCheck">—</b><button class="btn sm" onclick="openFilter('確認待ち')">見る</button></span></div>
@@ -916,6 +921,14 @@ function startInboxWatch() {
   checkInbox();
   if (!inboxTimer) inboxTimer = setInterval(checkInbox, 2 * 60 * 1000);
 }
+async function markOldListed() {
+  const n = STATE.items.filter(it => it.noStatus).length;
+  if (!confirm(`ステータスが空の ${n}件を、まとめて「出品済」にします（スプレッドシートの U列に書きます）。よろしいですか？`)) return;
+  busy('書き込んでいます...');
+  try { const c = await call('apiMarkOldListed'); await refreshList(); toast(`${c}件を出品済にしました`); }
+  catch (e) { showMsg(errText(e)); }
+  busy('');
+}
 function openFilter(f) { STATE.filter = f; renderStatusChips(); showTab('list'); }
 function renderHome() {
   if (SHOOT) return;
@@ -925,6 +938,9 @@ function renderHome() {
   $('hCheck').textContent = st('生成済') + '件';
   $('hReady').textContent = st('出品OK') + '件';
   $('hAction').textContent = STATE.items.filter(needsAction).length + '件';
+  const old = STATE.items.filter(it => it.noStatus);
+  $('oldCard').classList.toggle('hidden', !old.length);
+  if (old.length) $('oldText').textContent = `ステータスが空の行が ${old.length}件あります（${old[old.length - 1].no}〜${old[0].no} など）。ツールを使う前からある商品で、今は「確認待ち」に数えられています。`;
   const running = QUEUE.filter(q => q.state === '待ち' || q.state === '処理中').length;
   $('btnTidy').firstChild.textContent = running ? `整理しています（残り ${running}件）` : '整理を実行';
 }

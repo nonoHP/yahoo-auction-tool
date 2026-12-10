@@ -711,6 +711,7 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
         name: String(bd[i][1] || ''),
         model: String(bd[i][2] || ''),
         status: u[0] ? String(u[0]) : (genTitle ? STATUS.GENERATED : STATUS.ANALYZED),
+        noStatus: !u[0], // ステータス（U列）が空＝ツールを使う前からある行
         title: title,
         len: [...title].length,
         category: String((ac[i] || [])[0] || ''),
@@ -1036,6 +1037,21 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
     return apiGetItem(no);
   }
 
+  /** ツールを使う前からある行（ステータスが空）を、まとめて「出品済」にする。返り値は件数 */
+  async function apiMarkOldListed() {
+    const [b, u] = await batchGet([`${q(DB_SHEET)}!B${FIRST_ROW}:B`, `${q(DB_SHEET)}!U${FIRST_ROW}:U`]);
+    const data = [];
+    b.forEach((r, i) => {
+      if (!/^G\d+$/.test(String((r || [])[0] || ''))) return;
+      if (String((u[i] || [])[0] || '')) return;
+      data.push({ range: `${q(DB_SHEET)}!${colL(COL.STATUS)}${FIRST_ROW + i}`, values: [[STATUS.LISTED]] });
+    });
+    if (data.length) await gjson(sheetsUrl('/values:batchUpdate'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ valueInputOption: 'RAW', data: data })
+    });
+    return data.length;
+  }
+
   /** 落札されずに終わった */
   async function apiMarkUnsold(no) {
     const row = await findRowByNo(no);
@@ -1338,7 +1354,7 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
     unlockKey,
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, loginLeft: loginLeft, setupSheets: setupSheets, onLoginNeeded: null,
     apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiListInbox, apiClaimInbox, apiInboxFiles, apiInboxError, apiInboxRetry, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
-    apiMarkListed, apiApprove, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiAddPhotos, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
+    apiMarkListed, apiApprove, apiMarkOldListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiAddPhotos, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
     getSettings, auctownProblems, buildAuctownCsv, loadCategories, matchCategory, autoCategory,
     _test: { colL, toNum, yen, folderName, parseJsonLoose, addHistoryText, isTrue }
   };

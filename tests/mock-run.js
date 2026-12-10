@@ -293,6 +293,17 @@ const ok = (label) => console.log('OK  ' + label);
   global.fetch = realFetch;
   ok('混雑したら予備のモデル（3.1-flash-lite）で続ける');
 
+  // ステータスが空の昔の行をまとめて出品済に（ステータスのある行は触らない）
+  { const sh = sheets['2026']; const r = sh.findIndex(x => x && x[1] === 'G0003'); const keep = sh[r][20];
+    const oldRow = []; oldRow[1] = 'G0099'; oldRow[14] = '昔のタイトル'; sh.push(oldRow);
+    let li = await API.apiListItems(); assert.strictEqual(li.find(x => x.no === 'G0099').status, '生成済'); assert(li.find(x => x.no === 'G0099').noStatus);
+    const c = await API.apiMarkOldListed();
+    li = await API.apiListItems();
+    assert.strictEqual(c, 1, '空の行だけ: ' + c); assert.strictEqual(li.find(x => x.no === 'G0099').status, '出品済');
+    assert.strictEqual(sh[r][20], keep, 'ステータスのある行はそのまま');
+    sh.pop(); }
+  ok('ステータスが空の昔の行をまとめて出品済にする');
+
   // 同時に3件登録しても、管理番号と行がぶつからない
   expectUrlInfo = false;
   const prevNos = (await API.apiListItems()).map(x => x.no);
