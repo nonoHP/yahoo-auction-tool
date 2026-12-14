@@ -120,8 +120,10 @@
     const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
     const k = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: u(GEMINI_ENC.s), iterations: 600000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
     const key = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u(GEMINI_ENC.i) }, k, u(GEMINI_ENC.c)));
-    const c = cfg(); c.geminiKey = key; saveCfg(c);
+    const c = cfg(); c.geminiKey = key; c.keyId = GEMINI_ENC.s; saveCfg(c);
   }
+  /** この端末に、いまのキーが入っているか（キーを入れ替えたら、もう一度パスワードを聞く） */
+  function unlocked() { const c = cfg(); return !!c.geminiKey && c.keyId === GEMINI_ENC.s; }
   function cfg() { let c = {}; try { c = JSON.parse(localStorage.getItem(CFG_KEY) || '{}'); } catch (e) {} return Object.assign(c, c.test ? {} : FIXED); }
   function saveCfg(c) { localStorage.setItem(CFG_KEY, JSON.stringify(c)); _settingsCache = null; _templatesCache = null; }
   function need(name) {
@@ -1351,7 +1353,7 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
   }
 
   const API = {
-    unlockKey,
+    unlockKey, unlocked,
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, loginLeft: loginLeft, setupSheets: setupSheets, onLoginNeeded: null,
     apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiListInbox, apiClaimInbox, apiInboxFiles, apiInboxError, apiInboxRetry, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
     apiMarkListed, apiApprove, apiMarkOldListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiAddPhotos, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,

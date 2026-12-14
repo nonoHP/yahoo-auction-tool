@@ -474,18 +474,12 @@ function fillSelect(sel, options, value, blankLabel) {
 
 // ---------- 初期化 ----------
 // パスワード（使う人は1人だけ。合っていたらこの端末では次から聞かない）
-const PASS_HASH = 'aea954b7ef544ade9ec0ae2463d6c950ce9b0f427c7df79ade9edd7ecfd01b21';
-async function hashText(t) {
-  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('yahooTool:' + t));
-  return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join('');
-}
+// 確認用のハッシュは置かない（総当たりの手がかりになるため）。キーを元に戻せたら正しいパスワードとみなす
 async function checkPass() {
-  if (await hashText($('passInput').value) === PASS_HASH) {
-    $('passErr').textContent = '開いています...';
-    try { await API.unlockKey($('passInput').value); } catch (e) { $('passErr').textContent = 'キーを元に戻せませんでした'; return; }
-    localStorage.setItem('yahooTool.pass', PASS_HASH);
-    $('passGate').remove(); startApp();
-  } else { $('passErr').textContent = 'パスワードが違います'; $('passInput').select(); }
+  $('passErr').textContent = '確認しています...';
+  try { await API.unlockKey($('passInput').value); }
+  catch (e) { $('passErr').textContent = 'パスワードが違います'; $('passInput').select(); return; }
+  $('passGate').remove(); startApp();
 }
 // 撮影ページ（URL の末尾が #shoot）か、とりまとめページか
 const SHOOT = location.hash === '#shoot';
@@ -508,7 +502,8 @@ function setupMode() {
 }
 function startApp() { API.onLoginNeeded = () => loginState(); fillSettings(); setupMode(); loadAll(); }
 window.addEventListener('load', () => {
-  if (localStorage.getItem('yahooTool.pass') === PASS_HASH && API.cfg().geminiKey) { $('passGate').remove(); startApp(); }
+  localStorage.removeItem('yahooTool.pass'); // 昔の確認用の値を片づける
+  if (API.unlocked()) { $('passGate').remove(); startApp(); }
   else $('passInput').focus();
 });
 
