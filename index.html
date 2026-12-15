@@ -8,7 +8,7 @@ const unb=t=>decodeURIComponent(escape(atob(t.replace(/-/g,'+').replace(/_/g,'/'
 try{if(location.hostname==='nonohp.github.io'){
   document.documentElement.innerHTML='<body style="font:20px sans-serif;text-align:center;padding-top:30vh">新しいアドレスへ移動しています…</body>';
   const d={};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k.startsWith('yahooTool.')&&k!=='yahooTool.token'&&k!=='yahooTool.cfg'&&k!=='yahooTool.pass')d[k]=localStorage.getItem(k)}
-  location.replace(NEW+(Object.keys(d).length?'#move='+b64(JSON.stringify(d)):location.hash));window.stop&&window.stop();throw 0}
+  window.stop&&window.stop();location.replace(NEW+(Object.keys(d).length?'#move='+b64(JSON.stringify(d)):location.hash));throw 0}
  const h=location.hash;if(h.startsWith('#move=')){window.stop&&window.stop();
   try{const d=JSON.parse(unb(h.slice(6)));Object.keys(d).forEach(k=>{if(k.startsWith('yahooTool.pick.')&&localStorage.getItem(k)==null)localStorage.setItem(k,d[k])})}catch(e){}
   location.replace(location.pathname+location.search)}}catch(e){}})();</script>
