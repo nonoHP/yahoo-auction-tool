@@ -1,11 +1,10 @@
 /**
- * Gemini キーとパスワードを入れ替える：新しいキーを新しいパスワードで暗号化し、api.js の GEMINI_ENC を書き換える。
- * 実行：node tools/set-key.js   （キーは画面に出さない。パスワードは自動で作り、この Mac にだけ保存する）
+ * Gemini キーを入れ替える：サイトの裏側（Cloudflare Pages の Secret GEMINI_API_KEY）に入れ、公開し直す。
+ * 実行：node tools/set-key.js   （キーは画面に出さない。リポジトリにも端末にも置かない）
  */
 'use strict';
-const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');
-const API_JS = process.env.YAHOO_API_JS || path.join(__dirname, '..', 'api.js');
-const PASS_FILE = process.env.YAHOO_PASS_FILE || path.join(os.homedir(), '.config', 'yahoo-auction-tool', 'password.txt');
+const { spawnSync } = require('child_process'), path = require('path');
+const PROJECT = 'yahoo-auction-tool';
 
 function askHidden(label) {
   return new Promise((resolve, reject) => {
@@ -28,18 +27,11 @@ function askHidden(label) {
 (async () => {
   const key = await askHidden('新しい Gemini キーを貼って Enter（画面には出ません）: ');
   if (!/^[\x21-\x7e]{30,}$/.test(key)) throw new Error('キーの形ではありません。何も変えていません');
-  const src = fs.readFileSync(API_JS, 'utf8');
-  const re = /const GEMINI_ENC = \{[^}]*\};/;
-  if (!re.test(src)) throw new Error('api.js に GEMINI_ENC が見つかりません');
-  const abc = 'abcdefghjkmnpqrstuvwxyz23456789'; // 見まちがえやすい文字は使わない
-  const pw = Array.from({ length: 4 }, () => Array.from({ length: 5 }, () => abc[crypto.randomInt(abc.length)]).join('')).join('-');
-  const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12);
-  const k = crypto.pbkdf2Sync(pw, salt, 600000, 32, 'sha256');
-  const c = crypto.createCipheriv('aes-256-gcm', k, iv);
-  const enc = Buffer.concat([c.update(key, 'utf8'), c.final(), c.getAuthTag()]);
-  fs.mkdirSync(path.dirname(PASS_FILE), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(PASS_FILE, pw + '\n', { mode: 0o600 }); fs.chmodSync(PASS_FILE, 0o600);
-  fs.writeFileSync(API_JS, src.replace(re, () => `const GEMINI_ENC = { s: '${salt.toString('base64')}', i: '${iv.toString('base64')}', c: '${enc.toString('base64')}' };`));
-  console.log('入れ替えました。新しいパスワードは次のファイルにあります: ' + PASS_FILE);
-  console.log('まだ公開はしていません。Claude に「入れた」と伝えてください。');
+  const env = Object.assign({}, process.env, { WRANGLER_HIDE_BANNER: 'true' });
+  const put = spawnSync('wrangler', ['pages', 'secret', 'put', 'GEMINI_API_KEY', '--project-name', PROJECT], { input: key, env, encoding: 'utf8' });
+  if (put.status !== 0) throw new Error('キーを入れられませんでした：' + (put.stderr || put.stdout));
+  // Pages の Secret は、次に公開した版から効く
+  const pub = spawnSync('bash', [path.join(__dirname, 'publish.sh')], { stdio: 'inherit', env });
+  if (pub.status !== 0) throw new Error('キーは入れましたが、公開に失敗しました。bash tools/publish.sh をやり直してください');
+  console.log('入れ替えました。古いキーは AI Studio で消してください。');
 })().catch(e => { console.error(e.message); process.exit(1); });

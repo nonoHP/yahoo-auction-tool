@@ -4,7 +4,7 @@
  * GAS 版（Code.gs）の api* 関数を、ブラウザから Google の API を直接呼ぶ形に移したもの。
  * - 記録：Google スプレッドシート（Sheets API）。列の並びは GAS 版と同じ（B〜AJ）
  * - 写真：Google ドライブ（Drive API）。写真の親フォルダの下に「G0001_商品名_型式」
- * - AI：Gemini API（キーはこのブラウザの localStorage にだけ保存。リポジトリには入れない）
+ * - AI：Gemini API（キーはサイトの裏側の中継 /gemini-api/ が付ける。リポジトリにも端末にも置かない。試験のときだけ cfg.geminiKey で直接呼ぶ）
  * - ログイン：Google Identity Services（OAuth クライアントIDは設定画面で入れる）
  *
  * 画面（index.html）からは API.apiXxx(...) で呼ぶ。返す形は GAS 版と同じ。
@@ -107,23 +107,14 @@
   // ============================================================
   const CFG_KEY = 'yahooTool.cfg';
   const TOKEN_KEY = 'yahooTool.token';
-  // 使う人は1人だけなので、つなぎ先はここに固定。Gemini キーはパスワードで暗号化したものだけを置く（AES-GCM・PBKDF2 60万回）
+  // 使う人は1人だけなので、つなぎ先はここに固定。Gemini キーはサイトの裏側にあり、ここには置かない
   const FIXED = {
     sheetId: '10TR5cX610r0v9q2BpIM7XWUc_VkFBt639ejPqf4nc5A',
     folderId: '1-ivq8bdoKAE-qtPc4wWe114u-dganOls',
     clientId: '535979008937-rio22ip9ce9tfvmico5544bbvu8v521m.apps.googleusercontent.com'
   };
-  const GEMINI_ENC = { s: 't3NJHZg4BGl2ZNOAaoKPOg==', i: 'wt+7R/toCbjdc2zJ', c: 'yCKwTLGsGB37fzbczMhj9bvOQ0Tlap4hJtSjd/4vkrWirrJN3T0I49zpvieNq6rVx4yD43bPnYcPzIBsBE6UFl9hbG7e' };
-  /** パスワードでキーを元に戻し、この端末に保存する（違うパスワードなら失敗） */
-  async function unlockKey(pw) {
-    const u = b => Uint8Array.from(atob(b), ch => ch.charCodeAt(0));
-    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
-    const k = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: u(GEMINI_ENC.s), iterations: 600000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
-    const key = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u(GEMINI_ENC.i) }, k, u(GEMINI_ENC.c)));
-    const c = cfg(); c.geminiKey = key; c.keyId = GEMINI_ENC.s; saveCfg(c);
-  }
-  /** この端末に、いまのキーが入っているか（キーを入れ替えたら、もう一度パスワードを聞く） */
-  function unlocked() { const c = cfg(); return !!c.geminiKey && c.keyId === GEMINI_ENC.s; }
+  /** Gemini のキーはサイトの裏側（Cloudflare の Secret）にあり、/gemini-api/… の中継が付ける（2026-12-15）。端末には置かない */
+  function unlocked() { return true; }
   function cfg() { let c = {}; try { c = JSON.parse(localStorage.getItem(CFG_KEY) || '{}'); } catch (e) {} return Object.assign(c, c.test ? {} : FIXED); }
   function saveCfg(c) { localStorage.setItem(CFG_KEY, JSON.stringify(c)); _settingsCache = null; _templatesCache = null; }
   function need(name) {
@@ -415,7 +406,7 @@
 
   /** Gemini を呼ぶ。混雑（429/5xx）は少し待ってやり直し、2回続けば予備のモデルに切り替える。エラーは原文つきで投げる */
   async function callGemini(parts, asJson, extra) {
-    const key = need('geminiKey');
+    const key = cfg().geminiKey || ''; // ふだんは空（サイトの中継を使う）
     const st = await getSettings();
     const models = [st.model].concat(st.fallbackModel && st.fallbackModel !== st.model ? [st.fallbackModel] : []);
     const payload = Object.assign({ contents: [{ role: 'user', parts: parts }] }, extra || {});
@@ -424,12 +415,12 @@
     if (st.thinking) payload.generationConfig = Object.assign(payload.generationConfig || {}, { thinkingConfig: { thinkingLevel: st.thinking } });
     let lastErr = '';
     for (let mi = 0; mi < models.length; mi++) {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(models[mi])}:generateContent`;
+      const url = (key ? 'https://generativelanguage.googleapis.com' : '/gemini-api') + `/v1beta/models/${encodeURIComponent(models[mi])}:generateContent`;
       const tries = mi === models.length - 1 ? 3 : 2;
       for (let attempt = 0; attempt < tries; attempt++) {
         let res;
         try {
-          res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(payload) });
+          res = await fetch(url, { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, key ? { 'x-goog-api-key': key } : {}), body: JSON.stringify(payload) });
         } catch (e) {
           lastErr = 'Gemini に接続できません：' + e.message;
           await sleep(3000 * (attempt + 1));
@@ -680,13 +671,13 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
     const c = cfg();
     const ready = !!(c.sheetId && c.folderId && c.clientId);
     if (!ready || !loggedIn()) {
-      return { ready: ready, loggedIn: loggedIn(), hasKey: !!c.geminiKey, conditions: CONDITIONS, yahooConditions: YAHOO_CONDITIONS,
+      return { ready: ready, loggedIn: loggedIn(), hasKey: true, conditions: CONDITIONS, yahooConditions: YAHOO_CONDITIONS,
         shipDaysOptions: [], templates: DEFAULT_TEMPLATES.map(t => t[0]), titleMax: 65, discountRate: 10, hardToSell: 3, items: [] };
     }
     await setupSheets(false);
     const s = await getSettings();
     return {
-      ready: true, loggedIn: true, hasKey: !!cfg().geminiKey,
+      ready: true, loggedIn: true, hasKey: true,
       conditions: CONDITIONS, yahooConditions: YAHOO_CONDITIONS, shipDaysOptions: s.shipDaysOptions,
       templates: (await getTemplates()).map(t => t.name), titleMax: s.titleMax, discountRate: s.discountRate,
       hardToSell: s.hardToSell, items: await apiListItems()
@@ -862,7 +853,6 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
   }
   async function registerItem(payload, holder) {
     if (!payload.images || !payload.images.length) throw new Error('写真がありません');
-    need('geminiKey');
     const s = await getSettings();
     const templateNames = (await getTemplates()).map(t => t.name);
     const chosen = payload.template && payload.template !== '自動' && templateNames.indexOf(payload.template) >= 0 ? payload.template : '';
@@ -977,7 +967,6 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
 
   /** 出品文を作る／作り直す（作り直すときは最終版をリセット） */
   async function apiGenerate(no) {
-    need('geminiKey');
     const row = await findRowByNo(no);
     await setCells(row, { [COL.INST_TITLE]: '', [COL.INST_DESC]: '', [COL.REF_TITLE]: '', [COL.REF_DESC]: '' });
     try {
@@ -1353,7 +1342,7 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
   }
 
   const API = {
-    unlockKey, unlocked,
+    unlocked,
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, loginLeft: loginLeft, setupSheets: setupSheets, onLoginNeeded: null,
     apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiListInbox, apiClaimInbox, apiInboxFiles, apiInboxError, apiInboxRetry, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
     apiMarkListed, apiApprove, apiMarkOldListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiAddPhotos, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,

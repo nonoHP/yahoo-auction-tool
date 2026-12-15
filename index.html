@@ -1,6 +1,17 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
+<script>/* 引っ越し（2026-12-15）：古いアドレス（GitHub Pages）で開いたら、写真の並び順などの記録を持って新しいアドレスへ。新しい側で受け取る */
+(()=>{const NEW='https://yahoo-auction-tool.pages.dev/';
+const b64=s=>btoa(unescape(encodeURIComponent(s))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const unb=t=>decodeURIComponent(escape(atob(t.replace(/-/g,'+').replace(/_/g,'/'))));
+try{if(location.hostname==='nonohp.github.io'){
+  document.documentElement.innerHTML='<body style="font:20px sans-serif;text-align:center;padding-top:30vh">新しいアドレスへ移動しています…</body>';
+  const d={};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k.startsWith('yahooTool.')&&k!=='yahooTool.token'&&k!=='yahooTool.cfg'&&k!=='yahooTool.pass')d[k]=localStorage.getItem(k)}
+  location.replace(NEW+(Object.keys(d).length?'#move='+b64(JSON.stringify(d)):location.hash));window.stop&&window.stop();throw 0}
+ const h=location.hash;if(h.startsWith('#move=')){window.stop&&window.stop();
+  try{const d=JSON.parse(unb(h.slice(6)));Object.keys(d).forEach(k=>{if(k.startsWith('yahooTool.pick.')&&localStorage.getItem(k)==null)localStorage.setItem(k,d[k])})}catch(e){}
+  location.replace(location.pathname+location.search)}}catch(e){}})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ヤフオク出品ツール</title>
@@ -155,14 +166,6 @@
 </style>
 </head>
 <body>
-<div id="passGate" style="position:fixed;inset:0;z-index:100;background:#f5f5f7;display:flex;align-items:center;justify-content:center;padding:20px">
-  <div class="card" style="width:100%;max-width:340px;text-align:center">
-    <h2>ヤフオク出品ツール</h2>
-    <input type="password" id="passInput" placeholder="パスワード" autocomplete="current-password" onkeydown="if(event.key==='Enter')checkPass()">
-    <div id="passErr" style="color:var(--warn);font-size:13px;min-height:18px;margin:6px 0"></div>
-    <button class="btn main wide" onclick="checkPass()">開く</button>
-  </div>
-</div>
 <header>
   <h1>ヤフオク出品ツール <span class="row"><span id="queueBadge" class="hidden" onclick="showTab(SHOOT ? 'new' : 'home')"></span><button id="btnLogin" onclick="login()">Googleにログイン</button></span></h1>
   <nav>
@@ -265,7 +268,7 @@
       <div class="toggle"><input type="checkbox" id="cAutoEdit" onchange="saveSettings()"><label for="cAutoEdit">撮った写真を自動で整える（明るさ・メリハリ・色かぶり・くっきり。背景や構図はそのまま）</label></div>
       <p class="hint">この端末の中で整えます（写真をよそに送りません）。1枚1秒ほどです。</p>
       <div class="toggle hidden"><input type="checkbox" id="cEnhance" onchange="saveSettings()"><label for="cEnhance">写真を少し明るく・くっきりしてから保存する</label></div>
-      <p class="hint">つなぎ先（スプレッドシート・写真フォルダ・ログイン）はツールに組み込み済みです。Gemini APIキーはパスワードで暗号化してツールに組み込んであり、パスワードを入れたときに元に戻します。</p>
+      <p class="hint">つなぎ先（スプレッドシート・写真フォルダ・ログイン）はツールに組み込み済みです。Gemini APIキーはサイトの裏側（Cloudflare）にあり、この端末には置きません。ページを開くときのパスワードもサイトの入口で聞きます。</p>
     </div>
     <div class="card">
       <h2>スプレッドシートの準備</h2>
@@ -473,14 +476,6 @@ function fillSelect(sel, options, value, blankLabel) {
 }
 
 // ---------- 初期化 ----------
-// パスワード（使う人は1人だけ。合っていたらこの端末では次から聞かない）
-// 確認用のハッシュは置かない（総当たりの手がかりになるため）。キーを元に戻せたら正しいパスワードとみなす
-async function checkPass() {
-  $('passErr').textContent = '確認しています...';
-  try { await API.unlockKey($('passInput').value); }
-  catch (e) { $('passErr').textContent = 'パスワードが違います'; $('passInput').select(); return; }
-  $('passGate').remove(); startApp();
-}
 // 撮影ページ（URL の末尾が #shoot）か、とりまとめページか
 const SHOOT = location.hash === '#shoot';
 window.addEventListener('hashchange', () => location.reload());
@@ -502,9 +497,10 @@ function setupMode() {
 }
 function startApp() { API.onLoginNeeded = () => loginState(); fillSettings(); setupMode(); loadAll(); }
 window.addEventListener('load', () => {
-  localStorage.removeItem('yahooTool.pass'); // 昔の確認用の値を片づける
-  if (API.unlocked()) { $('passGate').remove(); startApp(); }
-  else $('passInput').focus();
+  // 昔の値を片づける：確認用の値と、端末に入れていた Gemini キー（いまはサイトの裏側にある。12/15）
+  localStorage.removeItem('yahooTool.pass');
+  try { const c = JSON.parse(localStorage.getItem('yahooTool.cfg') || '{}'); if (!c.test && (c.geminiKey || c.keyId)) { delete c.geminiKey; delete c.keyId; localStorage.setItem('yahooTool.cfg', JSON.stringify(c)); } } catch (e) {}
+  startApp();
 });
 
 async function loadAll() {
@@ -520,9 +516,8 @@ async function loadAll() {
     loginState();
     renderHome();
     if (init.ready && init.loggedIn) startInboxWatch();
-    if (!init.ready) { showTab('settings'); showMsg('はじめに「設定」でスプレッドシートID・写真の親フォルダID・GoogleのクライアントID・Gemini APIキーを入れてください。', 'info'); }
+    if (!init.ready) { showTab('settings'); showMsg('はじめに「設定」でスプレッドシートID・写真の親フォルダID・GoogleのクライアントIDを入れてください。', 'info'); }
     else if (!init.loggedIn) showMsg('右上の「Googleにログイン」を押してください。', 'info');
-    else if (!init.hasKey) showMsg('Gemini APIキーが読めません。ページを読み込み直して、パスワードを入れ直してください。');
   } catch (e) {
     showMsg('読み込みに失敗しました：' + errText(e));
   }
