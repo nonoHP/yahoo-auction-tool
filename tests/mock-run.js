@@ -56,15 +56,18 @@ function driveQuery(qs) {
   return Object.values(files).filter(f => !f.trashed && (!parent || f.parents.includes(parent)) &&
     (!/mimeType='application\/vnd.google-apps.folder'/.test(qs) || f.mimeType === 'application/vnd.google-apps.folder') &&
     (!/mimeType contains 'image\/'/.test(qs) || f.mimeType.startsWith('image/')) &&
-    (!/name contains '([^']+)'/.test(qs) || f.name.includes(qs.match(/name contains '([^']+)'/)[1])));
+    (!/name contains '([^']+)'/.test(qs) || f.name.includes(qs.match(/name contains '([^']+)'/)[1])) &&
+    (!/ name='([^']+)'/.test(qs) || f.name === qs.match(/ name='([^']+)'/)[1]));
 }
 
 // ---------- 偽の Gemini ----------
 const geminiCalls = [];
+const seenPrompts = [];
 let expectUrlInfo = true;
 function geminiAnswer(body) {
   const text = body.contents[0].parts[0].text;
   const imgs = body.contents[0].parts.filter(p => p.inlineData).length;
+  seenPrompts.push(text);
   geminiCalls.push({ kind: text.slice(0, 20).trim(), imgs, json: !!(body.generationConfig && body.generationConfig.responseMimeType), tools: !!body.tools });
   if (text.includes('出品に必要なものを一度に作って')) {
     assert(imgs >= 1, 'まとめ呼び出しに写真が付いていない');
@@ -266,6 +269,28 @@ const ok = (label) => console.log('OK  ' + label);
   assert.strictEqual(photos.length, 2);
   await assert.rejects(API.apiDeletePhoto('G0002', 'PARENT'), /この商品の写真ではありません/);
   ok('写真の一覧・追加・削除（他の商品のファイルは消さない）');
+
+  // 参考画像（購入ページの写真など）：出品用の写真とは別に持ち、出品文を作るときだけ AI に渡す。状態の根拠にしない決まりを添える
+  { assert.deepStrictEqual(await API.apiGetRefPhotos('G0002'), [], '最初は参考画像なし');
+    let refs = await API.apiAddRefPhotos('G0002', [img(7), img(8)]);
+    assert.strictEqual(refs.length, 2); assert(refs[0].src.startsWith('blob:'));
+    assert.strictEqual((await API.apiGetPhotos('G0002')).length, 2, '参考画像は出品用の写真に混ざらない');
+    geminiCalls.length = 0; seenPrompts.length = 0;
+    await API.apiGenerate('G0002');
+    const gen = geminiCalls.filter(c => c.json);
+    assert(gen.length === 1 && gen[0].imgs === 2, '出品文の作成に参考画像2枚が付く: ' + JSON.stringify(geminiCalls));
+    assert(seenPrompts.some(t => t.includes('参考画像') && t.includes('状態') && t.includes('根拠にしない') || t.includes('根拠にすること')), '状態の根拠にしない決まりが付く');
+    // 参考画像を消す・出品用に移す
+    refs = await API.apiDeleteRefPhoto('G0002', refs[0].id); assert.strictEqual(refs.length, 1);
+    await assert.rejects(API.apiDeleteRefPhoto('G0002', 'PARENT'), /参考画像ではありません/);
+    const moved = await API.apiUseRefAsListing('G0002', refs[0].id);
+    assert.strictEqual(moved.photos.length, 3, '出品用の写真に移る'); assert.strictEqual(moved.refs.length, 0);
+    // 参考画像がないときは、これまでどおり文字だけ
+    geminiCalls.length = 0; seenPrompts.length = 0;
+    await API.apiGenerate('G0002');
+    assert(!seenPrompts.some(t => t.includes('参考画像')), '参考画像がなければ説明も付かない');
+    await API.apiDeletePhoto('G0002', moved.photos[moved.photos.length - 1].id); }
+  ok('参考画像：出品用と別に持ち、作り直しで AI に渡す（状態の根拠にしない）・消す・出品用に移す');
 
   // 写真フォルダが X 列になくても、フォルダ名から見つける
   const r1 = sheets['2026'][3]; r1[23] = '';

@@ -396,6 +396,14 @@
     files.sort((a, b) => a.name.localeCompare(b.name));
     return files;
   }
+  // 購入ページ・カタログの写真などの「参考画像」。商品フォルダの中の「参考画像」フォルダに入れ、出品用の写真（一覧・ZIP・オークタウン）には混ぜない
+  const REF_FOLDER = '参考画像';
+  const MAX_REF_IMAGES = 4;
+  async function findRefFolder(productFolderId) {
+    if (!productFolderId) return '';
+    const fs = await driveList(`'${productFolderId}' in parents and mimeType='application/vnd.google-apps.folder' and name='${REF_FOLDER}' and trashed=false`, 'id,name');
+    return fs.length ? fs[0].id : '';
+  }
   async function getImagesFromFolder(folderId, max) {
     const files = (await sortedImageFiles(folderId)).slice(0, max || MAX_IMAGES);
     const out = [];
@@ -618,10 +626,24 @@ ${o.no}
       }
     }
 
+    // 参考画像（購入ページの写真など）。あれば商品名・型式・仕様の確認だけに使う
+    let refImages = [];
+    try {
+      const rf = await findRefFolder(await getFolderIdForNo(no, r));
+      if (rf) refImages = await getImagesFromFolder(rf, MAX_REF_IMAGES);
+    } catch (e) { if (e.code === 'LOGIN') throw e; refImages = []; }
+    const refNote = refImages.length ? `
+# 添付画像について（重要）
+添付した${refImages.length}枚の画像は、購入ページ・メーカー・カタログなどの「参考画像」です。この商品の現物の写真ではありません。
+- 使ってよいこと：商品名・型式・メーカー・仕様・付属品の標準構成（画像や箱の文字、スペック表）を確かめて、「◆商品情報」「◆仕様」を正確にすること。
+- 使ってはいけないこと：状態・傷・汚れ・使用感・動作確認・実際に付属しているかどうかの根拠にすること。これらは「手入力状態・情報」に書かれたことだけで書く。
+- 画像の価格・宣伝文句・販売店名・レビューは、出品文に書かない。
+` : '';
+
     const otherText = [s.other, tpl.extraNote].filter(Boolean).join('\n');
     const prompt = `
 あなたはヤフオク出品のプロです。以下の情報を元に、タイトルと商品説明文を作成してください。
-
+${refNote}
 # 基本情報
 - 管理番号: ${no}
 - 商品名: ${productName} (型式: ${model}, メーカー: ${maker})
@@ -639,7 +661,7 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
 # 出力形式 (JSONのみ)
 {"imei": "抽出したIMEI", "title": "作成したタイトル", "description": "作成した商品説明文", "yahooCondition": "6つのうち1つ", "category": "大分類 > 中分類 > 小分類"}
 `;
-    const result = await callGemini([{ text: prompt }], true);
+    const result = await callGemini(refImages.length ? imageParts(prompt, refImages) : [{ text: prompt }], true);
     if (!result.title || !result.description) throw new Error('タイトルか説明文が空でした');
 
     const cells = {
@@ -1176,6 +1198,60 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
     return apiGetPhotos(no);
   }
 
+  const refUrls = [];
+  /** 参考画像（購入ページの写真など）の一覧。出品用の写真とは別 */
+  async function apiGetRefPhotos(no) {
+    const rf = await findRefFolder(await getFolderIdForNo(no));
+    if (!rf) { while (refUrls.length) URL.revokeObjectURL(refUrls.pop()); return []; }
+    const files = (await sortedImageFiles(rf)).slice(0, 30);
+    while (refUrls.length) URL.revokeObjectURL(refUrls.pop());
+    const out = [];
+    for (const f of files) {
+      let src = '';
+      try { src = URL.createObjectURL(await fileBlob(f.id)); refUrls.push(src); } catch (e) { if (e.code === 'LOGIN') throw e; }
+      out.push({ id: f.id, name: f.name, src: src });
+    }
+    return out;
+  }
+  /** 参考画像を足す（なければ「参考画像」フォルダを作る）。出品文は、作り直したときに反映される */
+  async function apiAddRefPhotos(no, images) {
+    if (!images || !images.length) throw new Error('写真がありません');
+    const row = await findRowByNo(no);
+    const r = await readRow(row);
+    const folderId = await getFolderIdForNo(no, r);
+    if (!folderId) throw new Error('この商品の写真フォルダが見つかりません');
+    const rf = (await findRefFolder(folderId)) || await createFolder(REF_FOLDER, folderId);
+    const stamp = stampText();
+    for (let i = 0; i < images.length; i++) {
+      const im = images[i];
+      await uploadFile(rf, `参考_${stamp}_${i + 1}_${im.name || 'photo.jpg'}`, base64ToBlob(im.data, im.mime));
+    }
+    return apiGetRefPhotos(no);
+  }
+  /** 参考画像を消す（ドライブのゴミ箱へ） */
+  async function apiDeleteRefPhoto(no, fileId) {
+    const rf = await findRefFolder(await getFolderIdForNo(no));
+    if (!rf) throw new Error('参考画像のフォルダが見つかりません');
+    const f = await gjson(`${DRIVE}/${encodeURIComponent(fileId)}?fields=parents&supportsAllDrives=true`);
+    if (!(f.parents || []).includes(rf)) throw new Error('この商品の参考画像ではありません');
+    await gjson(`${DRIVE}/${encodeURIComponent(fileId)}?supportsAllDrives=true`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true })
+    });
+    return apiGetRefPhotos(no);
+  }
+  /** 参考画像を、出品用の写真にも使う（出品用の写真へ移す。出品に使う画像の権利・ルールは自分で確認する） */
+  async function apiUseRefAsListing(no, fileId) {
+    const folderId = await getFolderIdForNo(no);
+    const rf = await findRefFolder(folderId);
+    if (!folderId || !rf) throw new Error('フォルダが見つかりません');
+    const f = await gjson(`${DRIVE}/${encodeURIComponent(fileId)}?fields=parents&supportsAllDrives=true`);
+    if (!(f.parents || []).includes(rf)) throw new Error('この商品の参考画像ではありません');
+    await gjson(`${DRIVE}/${encodeURIComponent(fileId)}?addParents=${encodeURIComponent(folderId)}&removeParents=${encodeURIComponent(rf)}&fields=id&supportsAllDrives=true`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}'
+    });
+    return { photos: await apiGetPhotos(no), refs: await apiGetRefPhotos(no) };
+  }
+
   /** 写真を消す（ドライブのゴミ箱へ。30日以内なら戻せる） */
   async function apiDeletePhoto(no, fileId) {
     const folderId = await getFolderIdForNo(no);
@@ -1379,7 +1455,7 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
     unlocked,
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, loginLeft: loginLeft, setupSheets: setupSheets, onLoginNeeded: null,
     apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiListInbox, apiClaimInbox, apiInboxFiles, apiInboxError, apiInboxRetry, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
-    apiMarkListed, apiApprove, apiMarkOldListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiAddPhotos, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
+    apiMarkListed, apiApprove, apiMarkOldListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiAddPhotos, apiGetRefPhotos, apiAddRefPhotos, apiDeleteRefPhoto, apiUseRefAsListing, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
     getSettings, auctownProblems, buildAuctownCsv, loadCategories, matchCategory, autoCategory,
     _test: { colL, toNum, yen, folderName, parseJsonLoose, addHistoryText, isTrue }
   };
