@@ -310,7 +310,7 @@ try{if(location.hostname==='nonohp.github.io'){
         <h2 style="margin:0">参考画像（購入ページの写真など）</h2>
         <button class="btn sm" onclick="document.getElementById('addRefPhotos').click()">＋ 足す</button>
       </div>
-      <p style="font-size:12px;color:#777;margin:6px 0">商品名・型式・仕様の確認にだけ使います（状態・付属品の根拠にはしません）。足したあと「最初から作り直す」を押すと反映されます。出品にも使う写真は「出品用へ」で上の写真に移します（他サイトの画像を使うときは、権利と出品の決まりを確かめてください）。</p>
+      <p style="font-size:12px;color:#777;margin:6px 0">商品名・型式・仕様の確認にだけ使います（状態・付属品の根拠にはしません）。足したあと「最初から作り直す」を押すと反映されます。出品にも使う写真は「出品用へ」で上の写真に移します。</p>
       <input type="file" id="addRefPhotos" accept="image/*" multiple class="hidden">
       <div class="thumbs" id="dRefThumbs"></div>
     </div>
@@ -1584,7 +1584,6 @@ async function deleteRefPhoto(p) {
   busy('');
 }
 async function useRefAsListing(p) {
-  if (!confirm('この画像を出品用の写真にも使います（上の「写真」に移ります）。他サイトの画像を使う場合は、権利と出品の決まりを確かめてください。よろしいですか？')) return;
   busy('出品用の写真に移しています...');
   try {
     const r = await call('apiUseRefAsListing', STATE.current.no, p.id);
