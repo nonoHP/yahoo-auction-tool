@@ -5,6 +5,14 @@
 
 Cloudflare Pages（**https://yahoo-auction-tool.pages.dev/**・パスワードつき）で動くページです。入口の `cloudflare/_worker.js` がパスワードを確かめ、Gemini への中継（`/gemini-api/…`）でキーを付けます。公開は `bash tools/publish.sh`（push だけでは公開されない）。旧アドレス（GitHub Pages）は新しいアドレスへ移します（写真の並び順も運ぶ）。
 
+### 守り（12/16 の動作チェックで追加）
+- ログインは同じ場所から15分に10回まで（まちがえるたび1秒待たせる）。Gemini の中継は1分に60回・1回30MBまで。どちらも Worker の記憶による制限なので、念のため Cloudflare の「Rate Limiting ルール」（`/__login` への POST）も足すとよい
+- ログインの印（1年）をすべて無効にしたいときは、Secret `SESSION_VERSION` に適当な文字を入れて公開し直す（パスワードを変えても無効になる）
+- HSTS・nosniff・X-Frame-Options などのヘッダを全応答に付ける。`manifest.json` と `icons/` だけはログインの前でも配る（ホーム画面に追加するため）
+- Gemini のキーは、Google 側（AI Studio / Cloud）でも使用量の上限を決めておくと、万一のとき安心
+- 登録で台帳に書けなかったら、できかけの商品フォルダはゴミ箱へ入れ、受付フォルダはそのまま（「もう一度」で重複なくやり直せる）。台帳に入ってから元の写真を商品フォルダへ移す。書く直前に番号と行を読み直し、ほかの端末と重なっていたら上書きせずエラーにする
+- 受付の「処理中_」への切り替えは、目印を書いて読み直し、自分の目印が残ったときだけ進む（2台で同時に押しても片方だけ）。Gemini の待ちは2分で打ち切り
+
 ## できること
 - 写真から商品名・型式・メーカー・年式・仕様を読み取り、タイトル（65文字以内）と説明文を作る
 - 説明文の型（スマホ・家電・カメラ・本など）ごとに、必ず書く項目と注意書きを入れる
@@ -76,4 +84,5 @@ node tests/mock-run.js
 - `index.html` … 画面
 - `api.js` … スプレッドシート・ドライブ・Gemini とのやり取り
 - `manifest.json`・`icons/` … ホーム画面に追加したときの名前とアイコン
-- `tests/mock-run.js` … 模擬テスト
+- `tests/mock-run.js` … 模擬テスト（api.js）
+- `tests/worker-run.js` … 入口（`cloudflare/_worker.js`）のテスト（`node tests/worker-run.js`）

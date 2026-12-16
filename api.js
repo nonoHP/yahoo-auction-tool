@@ -359,6 +359,14 @@
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: newName })
     });
   }
+  /** フォルダをゴミ箱へ（できなくても何もしない。後片づけ用） */
+  async function trashFolder(id) {
+    try {
+      await gjson(`${DRIVE}/${encodeURIComponent(id)}?fields=id&supportsAllDrives=true`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true })
+      });
+    } catch (e) { /* 後片づけなので失敗しても本来のエラーを優先する */ }
+  }
   async function uploadFile(folderId, name, blob) {
     const boundary = 'yahoo' + Math.random().toString(36).slice(2);
     const meta = { name: name, parents: [folderId] };
@@ -405,6 +413,7 @@
   }
 
   /** Gemini を呼ぶ。混雑（429/5xx）は少し待ってやり直し、2回続けば予備のモデルに切り替える。エラーは原文つきで投げる */
+  const GEMINI_TIMEOUT_MS = 120 * 1000; // 処理中_ の15分を超えて二重に拾われないよう、1回の待ちに上限
   async function callGemini(parts, asJson, extra) {
     const key = cfg().geminiKey || ''; // ふだんは空（サイトの中継を使う）
     const st = await getSettings();
@@ -420,9 +429,13 @@
       for (let attempt = 0; attempt < tries; attempt++) {
         let res;
         try {
-          res = await fetch(url, { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, key ? { 'x-goog-api-key': key } : {}), body: JSON.stringify(payload) });
+          const ac = new AbortController();
+          const timer = setTimeout(() => ac.abort(), GEMINI_TIMEOUT_MS);
+          try {
+            res = await fetch(url, { method: 'POST', signal: ac.signal, headers: Object.assign({ 'Content-Type': 'application/json' }, key ? { 'x-goog-api-key': key } : {}), body: JSON.stringify(payload) });
+          } finally { clearTimeout(timer); }
         } catch (e) {
-          lastErr = 'Gemini に接続できません：' + e.message;
+          lastErr = 'Gemini に接続できません：' + (e && e.name === 'AbortError' ? '時間切れ（2分）' : e.message);
           await sleep(3000 * (attempt + 1));
           continue;
         }
@@ -815,10 +828,17 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
     if (!f || f.trashed || !f.name) return false;
     const stale = f.name.startsWith(INBOX.WORK) && f.modifiedTime && Date.now() - Date.parse(f.modifiedTime) > INBOX_STALE_MS;
     if (!f.name.startsWith(INBOX.WAIT) && !stale) return false;
+    // 同時に押した端末が両方とも「自分が先」と思わないよう、自分の目印を説明欄に書き、少し待って読み直す（残っていたほうだけが処理する）
+    const cur = await gjson(`${DRIVE}/${encodeURIComponent(id)}?fields=description&supportsAllDrives=true`);
+    const meta = readMeta(cur.description);
+    const token = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    meta.claim = token;
     await gjson(`${DRIVE}/${encodeURIComponent(id)}?fields=id&supportsAllDrives=true`, {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: INBOX.WORK + inboxStamp(f.name) })
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: INBOX.WORK + inboxStamp(f.name), description: JSON.stringify(meta) })
     });
-    return true;
+    await sleep(1500);
+    const after = await gjson(`${DRIVE}/${encodeURIComponent(id)}?fields=description,trashed&supportsAllDrives=true`);
+    return !after.trashed && readMeta(after.description).claim === token;
   }
   /** 受付の元の写真をこのブラウザに読み込む */
   async function apiInboxFiles(id) {
@@ -896,11 +916,6 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
       const im = payload.images[i];
       await uploadFile(folderId, im.name || `photo_${String(i + 1).padStart(2, '0')}.jpg`, base64ToBlob(im.data, im.mime));
     }
-    // 先に保存しておいた元の写真を、商品フォルダの中の「元の写真」へ
-    if (payload.originalsFolderId) {
-      try { await moveFolder(payload.originalsFolderId, folderId, '元の写真'); }
-      catch (e) { if (e.code === 'LOGIN') throw e; await logError(no, '元の写真の移動', e.message); }
-    }
 
     // 台帳に1行（A列は触らない）
     const searchWord = isValidModel(ai.model) ? ai.model : `${ai.manufacturer || ''} ${ai.productName || ''}`.trim();
@@ -937,7 +952,22 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
     rowData[COL.SHIP_DAYS - 1] = s.defaultShipDays;
     rowData[COL.TEMPLATE - 1] = template;
     rowData[COL.RELIST_COUNT - 1] = 0;
-    await putValues(`${q(DB_SHEET)}!B${row}:${colL(LAST_COL)}${row}`, [rowData.slice(1)]);
+    try {
+      // ほかの端末が同じ番号・同じ行を先に使っていないか、書く直前に読み直す
+      const now = await readNoColumn();
+      if (now.indexOf(no) >= 0 || (now[idx] && now[idx] !== '')) throw new Error(`管理番号 ${no} か行が、ほかの端末の登録と重なりました。「もう一度」で新しい番号を取り直せます`);
+      await putValues(`${q(DB_SHEET)}!B${row}:${colL(LAST_COL)}${row}`, [rowData.slice(1)]);
+    } catch (e) {
+      // 台帳に入らなかった。できかけの商品フォルダは、やり直しで重複しないようゴミ箱へ（元の写真の受付フォルダは動かしていない）
+      await trashFolder(folderId);
+      if (e.code !== 'LOGIN') await logError(no, '台帳への書き込み', e.message);
+      throw e;
+    }
+    // 台帳に入ってから、先に保存しておいた元の写真を商品フォルダの中の「元の写真」へ
+    if (payload.originalsFolderId) {
+      try { await moveFolder(payload.originalsFolderId, folderId, '元の写真'); }
+      catch (e) { if (e.code === 'LOGIN') throw e; await logError(no, '元の写真の移動', e.message); }
+    }
     if (!hasText) await logError(no, '出品文作成', 'タイトルか説明文が空でした');
     return apiGetItem(no);
   }

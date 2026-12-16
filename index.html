@@ -19,6 +19,7 @@ try{if(location.hostname==='nonohp.github.io'){
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" href="icons/icon-192.png">
 <meta name="theme-color" content="#e5004f">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="出品ツール">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -112,7 +113,7 @@ try{if(location.hostname==='nonohp.github.io'){
   button.small { padding:8px 10px; font-size:13px; flex:1; }
   details summary { cursor:pointer; color:var(--sub); font-size:14px; }
   .hidden { display:none !important; }
-  #btnLogin { font-size:12px; font-weight:normal; border:1px solid var(--main); color:var(--main); background:#fff; border-radius:999px; padding:3px 10px; cursor:pointer; }
+  #btnLogin { font-size:12px; font-weight:normal; border:1px solid var(--main); color:var(--main); background:#fff; border-radius:999px; padding:3px 10px; min-height:32px; cursor:pointer; }
   #btnLogin.need { background:var(--main); color:#fff; }
   .hint { font-size:12px; color:var(--sub); margin:4px 0 0; }
 
@@ -871,7 +872,12 @@ async function processOne(q) {
     await refreshList();
   } catch (e) {
     q.state = 'エラー'; q.error = errText(e);
-    if (q.origId) { try { await call('apiInboxError', q.origId, q.error); q.inboxErr = true; q.inbox = true; } catch (e2) {} }
+    if (q.origId) {
+      // 「エラー_」にできなかった（ログイン切れなど）ときも、「もう一度」で受付中に戻せるよう印を付ける
+      q.inbox = true; q.inboxErr = true;
+      try { await call('apiInboxError', q.origId, q.error); }
+      catch (e2) { q.error += '（受付フォルダにエラーを記録できませんでした。ログインし直して「もう一度」を押してください）'; }
+    }
   }
 }
 function queueDone() {

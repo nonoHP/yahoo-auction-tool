@@ -315,6 +315,39 @@ const ok = (label) => console.log('OK  ' + label);
   assert.strictEqual(after.length, prevNos.length + 3, '3行増える（上書きしない）');
   ok('同時に3件登録しても番号・行がぶつからない（' + newNos.join('・') + '）');
 
+  // 台帳への書き込みに失敗したら、できかけの商品フォルダはゴミ箱へ・受付の元の写真は動かさない（やり直しで重複しない）
+  { const orig2 = await API.apiSaveOriginals([new Blob(['raw'], { type: 'image/jpeg' })], { condition: '中古' });
+    const beforeNos = (await API.apiListItems()).length;
+    const liveFolders = () => Object.values(files).filter(f => f.mimeType === 'application/vnd.google-apps.folder' && !f.trashed && /^G\d{4}_/.test(f.name)).length;
+    const liveBefore = liveFolders();
+    global.fetch = async (url, opts) => (opts && opts.method === 'PUT' && url.includes('sheets.googleapis')) ? res(500, { error: { message: '書けない' } }) : realFetch(url, opts);
+    await assert.rejects(API.apiRegisterItem({ images: [img(1)], condition: '中古', template: '自動', startPrice: '500', buyPrice: '', originalsFolderId: orig2 }));
+    global.fetch = realFetch;
+    assert.strictEqual(liveFolders(), liveBefore, '商品フォルダが残っていない');
+    assert.deepStrictEqual(files[orig2].parents, ['PARENT'], '受付フォルダはそのまま親の直下（受付一覧に残る）');
+    assert.strictEqual((await API.apiListItems()).length, beforeNos, '行は増えない');
+    // 同じ受付でやり直すと、ちゃんと登録できる
+    const again = await API.apiRegisterItem({ images: [img(1)], condition: '中古', template: '自動', startPrice: '500', buyPrice: '', originalsFolderId: orig2 });
+    assert(again.no && !files[orig2].parents.includes('PARENT'), 'やり直しで登録でき、元の写真が商品フォルダへ移る'); }
+  ok('台帳への書き込みに失敗 → 商品フォルダを片づけ、受付は残り、やり直せる');
+
+  // 別の端末が先に同じ番号を使っていたら、上書きせずにエラーにする
+  {
+    const realF = global.fetch; let injected = false;
+    global.fetch = async (url, opts) => {
+      if (!injected && url.includes('generativelanguage')) {
+        injected = true; // AI が考えている間に、ほかの端末が同じ行・同じ番号を先に使ったことにする
+        const reserved = Math.max(...sheets['2026'].map(r => /^G\d+$/.test((r && r[1]) || '') ? parseInt(r[1].slice(1), 10) : 0)) + 1;
+        const shRows = sheets['2026']; const nextIdx = shRows.findIndex((r, i) => i >= 3 && (!r || !r[1]));
+        const row = []; row[1] = 'G' + String(reserved).padStart(4, '0'); if (nextIdx >= 0) shRows[nextIdx] = row; else shRows.push(row);
+      }
+      return realF(url, opts);
+    };
+    await assert.rejects(API.apiRegisterItem({ images: [img(1)], condition: '中古', template: '自動', startPrice: '500', buyPrice: '' }), /重なりました/);
+    global.fetch = realF;
+    assert(injected, '注入が走った'); }
+  ok('他の端末が同じ行・番号を先に使っていたら、上書きせず止める');
+
   // ログイン切れ（401）は LOGIN として返す
   global.fetch = async (url, opts) => url.includes('sheets.googleapis') ? res(401, {}) : realFetch(url, opts);
   let called = false; API.onLoginNeeded = () => { called = true; };

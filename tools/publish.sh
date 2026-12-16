@@ -13,7 +13,7 @@ trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/site"
 git archive HEAD index.html api.js manifest.json icons data | tar -x -C "$stage/site"
 git show HEAD:cloudflare/_worker.js > "$stage/site/_worker.js"
-if hits=$(grep -rlE 'AIza[0-9A-Za-z_-]{30}|GOCSPX|ghp_[0-9A-Za-z]{30}|GEMINI_ENC' "$stage/site"); then
+if hits=$(grep -rlE 'AIza[0-9A-Za-z_-]{30}|GOCSPX|ghp_[0-9A-Za-z]{30}|GEMINI_ENC|sk-[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16}|xox[bpa]-[0-9A-Za-z-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY' "$stage/site"); then
   echo "公開を中止しました。鍵らしい文字が入っています：" >&2; printf '%s\n' "${hits//$stage\/site\//}" >&2; exit 1
 fi
 echo "検査OK（$(find "$stage/site" -type f | wc -l | tr -d ' ')ファイル）"
