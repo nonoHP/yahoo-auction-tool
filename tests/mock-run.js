@@ -467,7 +467,19 @@ const ok = (label) => console.log('OK  ' + label);
     urlNg = true; x = await API.apiGenerate('G0002'); assert(/URLを読めなかった/.test(x.note), x.note); assert.strictEqual(x.name, '見つけた品', '分かっている名前は変えない');
     assert(!seenPrompts[seenPrompts.length - 1].includes('読み込み失敗'), '失敗の文をAIに渡さない');
     urlNg = false; findName = false; x = await API.apiGenerate('G0002'); assert.strictEqual(x.note, ''); sh[sh.indexOf(row)] = keep; }
-  ok('参考サイトから商品名を特定・URLを読めないときは知らせる');
+  // 参考サイトが複数：全部読む。読めないものだけ除いて、どれが読めなかったかを知らせる
+  { const f0 = global.fetch, asked = []; let bad = 'ng.example.com';
+    global.fetch = async (url, opts) => {
+      if (String(url).includes('generateContent')) { const b = JSON.parse(opts.body); if (b.tools) { const u = b.contents[0].parts[0].text.split('\n').pop(); asked.push(u);
+        return res(200, { candidates: [{ content: { parts: [{ text: '・出どころ：' + u }] }, urlContextMetadata: { urlMetadata: [{ urlRetrievalStatus: u.includes(bad) ? 'URL_RETRIEVAL_STATUS_ERROR' : 'URL_RETRIEVAL_STATUS_SUCCESS' }] } }] }); } }
+      return f0(url, opts); };
+    await API.apiSetAddUrl('G0002', 'https://a.example.com/1\nhttps://ng.example.com/2\nhttps://b.example.com/3\nhttps://a.example.com/1');
+    let x = await API.apiGenerate('G0002'); const pr = seenPrompts.filter(t => t.includes('タイトルと商品説明文を作成')).pop();
+    assert.deepStrictEqual(asked.sort(), ['https://a.example.com/1', 'https://b.example.com/3', 'https://ng.example.com/2'], '同じURLは1回だけ');
+    assert(pr.includes('出どころ：https://a.example.com/1') && pr.includes('出どころ：https://b.example.com/3') && !pr.includes('ng.example.com'), '読めたものだけ渡す');
+    assert(x.note.includes('ng.example.com') && !x.note.includes('a.example.com'), x.note);
+    bad = 'なし'; await API.apiSetAddUrl('G0002', ''); x = await API.apiGenerate('G0002'); assert.strictEqual(x.note, ''); global.fetch = f0; }
+  ok('参考サイトから商品名を特定・複数のサイト・URLを読めないときは知らせる');
 
   // 番号は撮った順：先に取った番号を使い、AI の終わる順が逆でも入れ替わらない。失敗しても「もう一度」で同じ番号
   { const r1 = await API.apiReserveNo(), r2 = await API.apiReserveNo(), r3 = await API.apiReserveNo();

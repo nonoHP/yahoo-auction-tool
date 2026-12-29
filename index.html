@@ -121,6 +121,8 @@ try{if(location.hostname==='nonohp.github.io'){
   body.dragRef .drop { border-color:var(--main); background:#eaf3ff; color:var(--main); font-weight:bold; }
   .cands { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
   .cands img { width:84px; height:84px; object-fit:contain; background:#fff; border:1px solid var(--line); border-radius:6px; cursor:pointer; }
+  .cands img.pick { outline:3px solid var(--main); outline-offset:-1px; }
+  .site { display:flex; align-items:center; gap:6px; padding:6px 0; border-bottom:1px solid #eee; font-size:13px; } .site a { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#06c; }
   .cands img.done { opacity:.35; pointer-events:none; }
   .quick { position:fixed; inset:0; z-index:65; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; padding:16px; }
   .quick > div { background:#fff; border-radius:14px; padding:18px; width:min(440px,100%); max-height:100%; overflow-y:auto; }
@@ -485,11 +487,13 @@ try{if(location.hostname==='nonohp.github.io'){
         <button class="btn sm" onclick="document.getElementById('addRefPhotos').click()">＋ ファイルから</button>
       </div>
       <p class="hint">商品名・型式・仕様の確認にだけ使います（状態・付属品の根拠にはしません）。</p>
-      <label class="lb">参考サイトのURL（メーカー・購入ページなど）</label>
-      <div class="copyline"><input type="text" id="refUrl" inputmode="url" placeholder="https://" onkeydown="if (event.key === 'Enter' && !event.isComposing) loadRefUrl()"><button class="btn sm main" onclick="loadRefUrl()">読み込む</button></div>
-      <div id="refMsg" class="hint"></div>
+      <label class="lb">参考サイトのURL（5つまで。改行か空白で区切れば、まとめて入れられます）</label>
+      <div class="copyline"><textarea id="refUrl" class="grow" rows="1" inputmode="url" placeholder="https://" oninput="growText(this)" onkeydown="if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.isComposing) { event.preventDefault(); loadRefUrl(); }"></textarea><button class="btn sm main" onclick="loadRefUrl()">読み込む</button></div>
+      <div id="refSites"></div>
+      <div id="refMsg" class="hint" style="white-space:pre-line"></div>
       <div class="cands" id="refCands"></div>
-      <div class="drop">別のウィンドウのサイトから、画像をここへドラッグ<br>（この画面のどこに落としても入ります）</div>
+      <div class="row hidden" id="refPick" style="margin-top:8px"><button class="btn sm main" id="btnPick" onclick="addPicked()"></button><button class="btn sm" onclick="pickAll()">全部選ぶ</button></div>
+      <div class="drop">別のウィンドウのサイトから、画像をここへドラッグ<br>（何枚でも。この画面のどこに落としても入ります）</div>
       <input type="file" id="addRefPhotos" accept="image/*" multiple class="hidden">
       <div class="thumbs" id="dRefThumbs"></div>
       <button class="btn wide" style="margin-top:10px" onclick="generate(true)">この参考で出品文を作り直す</button>
@@ -1486,7 +1490,7 @@ function openDetail(item, keepPhotos) {
   const st = $('dStatus'); st.textContent = item.status; st.className = 'badge b-' + item.status;
 
   const links = $('dLinks'); links.innerHTML = '';
-  [['ヤフオク落札相場', item.yahooUrl], ['Google検索', item.prodUrl], ['写真フォルダ', item.folderUrl], ['参考サイト', item.addUrl]]
+  [['ヤフオク落札相場', item.yahooUrl], ['Google検索', item.prodUrl], ['写真フォルダ', item.folderUrl]].concat(siteUrls(item.addUrl).map((u, i, a) => ['参考サイト' + (a.length > 1 ? i + 1 : ''), u]))
     .forEach(([label, url]) => {
       if (!url || !/^https?:/.test(url)) return;
       const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.textContent = label + ' ↗';
@@ -1497,7 +1501,8 @@ function openDetail(item, keepPhotos) {
   const review = item.status === '生成済';
   $('reviewBar').classList.toggle('hidden', !item.hasGenerated || !(review || item.status === '出品OK'));
   ['btnOkNext', 'btnSkip', 'reviewLeft'].forEach(id => $(id).classList.toggle('hidden', !review));
-  $('refUrl').value = item.addUrl; $('refMsg').textContent = ''; $('refCands').innerHTML = '';
+  if (!keepPhotos) { $('refUrl').value = ''; growText($('refUrl')); $('refMsg').textContent = ''; $('refCands').innerHTML = ''; drawPick(); }
+  drawSites();
   const note = $('dNote'); note.textContent = item.note; note.classList.toggle('hidden', !item.note);
 
   $('dNoText').classList.toggle('hidden', item.hasGenerated);
@@ -1987,7 +1992,7 @@ async function quickDone(no) {
 }
 async function keepListing() {
   if (STATE.listingDirty) { await call('apiUpdateListing', STATE.current.no, listingForm()); STATE.listingDirty = false; }
-  const u = $('refUrl').value.trim(); if (u !== (STATE.current.addUrl || '')) await call('apiSetAddUrl', STATE.current.no, u);
+  const typed = siteUrls($('refUrl').value); if (typed.length) { await saveSites(STATE.current.no, siteUrls(STATE.current.addUrl).concat(typed)); $('refUrl').value = ''; } // 「読み込む」を押し忘れたURLも使う
 }
 function generate(confirmFirst) {
   if (confirmFirst && !confirm('今の出品文（手直し・AI修正も）を消して作り直します。よろしいですか？')) return;
@@ -2041,11 +2046,10 @@ function saveInputs(regen) {
     condition: $('eCondition').value,
     returnable: $('fReturn').value === '1',
     smartphone: $('eSmartphone').checked,
-    addUrl: $('refUrl').value.trim()
   };
   withItem(regen ? '保存して作り直しています（30秒〜1分）...' : '保存しています...', async () => {
     await keepListing();
-    const it = await call('apiUpdateInputs', no, inputs);
+    const it = await call('apiUpdateInputs', no, Object.assign(inputs, { addUrl: STATE.current.addUrl || '' }));
     return regen ? call('apiGenerate', no) : it;
   }, regen ? '作り直しました' : '保存しました');
 }
@@ -2073,6 +2077,7 @@ function loadRefPhotos(no) {
 function renderRefPhotos(list) {
   const th = $('dRefThumbs'); th.innerHTML = '';
   if (!list.length) { th.innerHTML = '<span style="font-size:13px;color:#777">参考画像はありません</span>'; return; }
+  if (list.length > 8) th.innerHTML = '<div class="phHead">AI に見せるのは先頭の8枚です（それより後ろは残しておくだけ）</div>';
   list.forEach(p => {
     const w = document.createElement('div'); w.className = 'ph';
     if (p.src) { const img = document.createElement('img'); img.src = p.src; img.title = p.name; w.appendChild(img); }
@@ -2127,47 +2132,97 @@ function pageImages(r) {
   });
   return out.slice(0, 30);
 }
-/** 参考サイトのURLを保存して、ページの写真を並べる（押すと参考画像に入る）。画像のURLなら、そのまま入れる */
+// ---------- 参考サイト（複数。台帳の「追加URL」に1行に1つ） ----------
+const MAX_SITES = 5;
+function siteUrls(text) { return String(text || '').split(/\s+/).filter((u, i, a) => /^https?:\/\//.test(u) && a.indexOf(u) === i); }
+let REFQ = Promise.resolve(); // 参考の保存は1つずつ順に（同時に落としても、抜けたり重なったりしないように）
+function refTurn(fn) { const p = REFQ.then(fn); REFQ = p.catch(() => {}); return p; }
+async function saveSites(no, urls) {
+  const text = urls.filter((u, i, a) => a.indexOf(u) === i).slice(0, MAX_SITES).join('\n');
+  if (STATE.current && STATE.current.no === no && (STATE.current.addUrl || '') === text) return;
+  await call('apiSetAddUrl', no, text);
+  if (STATE.current && STATE.current.no === no) { STATE.current.addUrl = text; drawSites(); }
+}
+function drawSites() {
+  const box = $('refSites'); box.innerHTML = '';
+  siteUrls(STATE.current && STATE.current.addUrl).forEach(u => {
+    const row = document.createElement('div'); row.className = 'site';
+    const a = document.createElement('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = u; a.textContent = u.replace(/^https?:\/\/(www\.)?/, '');
+    const v = document.createElement('button'); v.className = 'btn sm'; v.textContent = '写真を見る'; v.onclick = () => loadSites([u]);
+    const x = document.createElement('button'); x.className = 'btn sm'; x.textContent = '✕'; x.title = 'このサイトを外す';
+    x.onclick = () => { const no = STATE.current.no; refTurn(() => saveSites(no, siteUrls(STATE.current.addUrl).filter(z => z !== u))).catch(e => showMsg(errText(e))); };
+    row.append(a, v, x); box.appendChild(row);
+  });
+}
+/** 入れたURLを覚えて、ページの写真を並べる。画像のURLなら、そのまま参考画像に入れる */
 async function loadRefUrl() {
-  const url = $('refUrl').value.trim(), no = STATE.current.no, msg = $('refMsg'), box = $('refCands');
-  if (!/^https?:\/\//.test(url)) { msg.textContent = 'https:// から始まるURLを入れてください'; return; }
-  box.innerHTML = ''; msg.textContent = '読み込んでいます...';
-  const still = () => STATE.current && STATE.current.no === no;
-  try {
-    const r = await fetchRef(url);
-    if (!still()) return;
-    if (r.kind === 'image') { $('refUrl').value = STATE.current.addUrl || ''; msg.textContent = ''; await addRefFiles([new File([r.buf], 'ref.jpg', { type: r.type })]); return; }
-    await saveRefUrl(no, url);
-    const l = pageImages(r);
-    if (!still()) return;
-    msg.textContent = l.length ? 'URLを保存しました。使う写真を押すと、参考画像に入ります。' : 'URLを保存しました。ページから写真は見つかりませんでした。画像を直接ドラッグしてください。';
-    l.forEach(u => {
-      const im = document.createElement('img'); im.referrerPolicy = 'no-referrer'; im.src = u; im.loading = 'lazy';
-      im.onerror = () => im.remove(); im.onload = () => { if (im.naturalWidth < 150 || im.naturalHeight < 150) im.remove(); };
-      im.onclick = async () => { im.classList.add('done'); if (!(await addRefFrom(u))) im.classList.remove('done'); };
-      box.appendChild(im);
-    });
-  } catch (e) {
-    if (!still()) return;
-    let saved = true; try { await saveRefUrl(no, url); } catch (e2) { saved = false; }
-    msg.textContent = `このサイトの写真は読めませんでした（${errText(e)}）。画像を直接ドラッグするか、保存した画像を「ファイルから」で入れてください。` + (saved ? 'URLは保存したので、作り直すときに AI が文章を読みに行きます。' : 'URLも保存できませんでした。');
-  }
+  const urls = siteUrls($('refUrl').value);
+  if (!urls.length) { $('refMsg').textContent = 'https:// から始まるURLを入れてください'; return; }
+  $('refUrl').value = ''; growText($('refUrl'));
+  await loadSites(urls);
 }
-async function saveRefUrl(no, url) {
-  if (STATE.current.addUrl === url) return;
-  await call('apiSetAddUrl', no, url); if (STATE.current && STATE.current.no === no) STATE.current.addUrl = url;
+async function loadSites(urls) {
+  const no = STATE.current.no, msg = $('refMsg'), still = () => STATE.current && STATE.current.no === no;
+  const have = siteUrls(STATE.current.addUrl), notes = [];
+  msg.textContent = `${urls.length}件を読み込んでいます...`;
+  const got = await Promise.all(urls.map(u => fetchRef(u).then(r => ({ u, r }), e => ({ u, e }))));
+  const pages = got.filter(g => !(g.r && g.r.kind === 'image')), files = got.filter(g => g.r && g.r.kind === 'image').map(g => new File([g.r.buf], 'ref.jpg', { type: g.r.type }));
+  const want = have.concat(pages.map(g => g.u)).filter((u, i, a) => a.indexOf(u) === i);
+  if (want.length > MAX_SITES) notes.push(`サイトは${MAX_SITES}つまでです。入らなかったもの：${want.slice(MAX_SITES).map(u => new URL(u).hostname).join('、')}`);
+  try { await refTurn(() => saveSites(no, siteUrls(still() ? STATE.current.addUrl : have.join('\n')).concat(pages.map(g => g.u)))); }
+  catch (e) { notes.push('URLを保存できませんでした：' + errText(e)); }
+  if (files.length) await addRefFiles(files, no);
+  if (!still()) return;
+  let n = 0;
+  got.forEach(g => {
+    const host = new URL(g.u).hostname;
+    if (g.e) { notes.push(`${host}：写真は読めませんでした（${errText(g.e)}）。画像を直接ドラッグしてください。文章は、作り直すときに AI が読みに行きます`); return; }
+    if (g.r.kind === 'image') return;
+    const l = pageImages(g.r); n += l.length; addCands(l);
+    if (!l.length) notes.push(`${host}：写真が見つかりませんでした。画像を直接ドラッグしてください`);
+  });
+  msg.textContent = (n ? ['使う写真を押して選び、「入れる」を押してください（何枚でも）。'] : []).concat(notes).join('\n');
+  drawPick();
 }
-async function addRefFrom(url) {
-  busy('画像を読み込んでいます...');
-  try { return await addRefFiles([await refImageFile(url)]); }
-  catch (e) { showMsg(`画像を読めませんでした（${errText(e)}）。画像を保存して「ファイルから」で入れてください。`); return false; }
-  finally { busy(''); }
+function addCands(urls) {
+  const box = $('refCands'), have = Array.from(box.children).map(im => im.dataset.url);
+  urls.filter(u => !have.includes(u)).forEach(u => {
+    const im = document.createElement('img'); im.dataset.url = u; im.referrerPolicy = 'no-referrer'; im.src = u;
+    im.onerror = () => { im.remove(); drawPick(); }; im.onload = () => { if (im.naturalWidth < 150 || im.naturalHeight < 150) { im.remove(); drawPick(); } };
+    im.onclick = () => { im.classList.toggle('pick'); drawPick(); };
+    box.appendChild(im);
+  });
+}
+function drawPick() {
+  const n = document.querySelectorAll('#refCands img.pick').length;
+  $('refPick').classList.toggle('hidden', !document.querySelector('#refCands img:not(.done)'));
+  $('btnPick').textContent = `選んだ${n}枚を入れる`; $('btnPick').disabled = !n;
+}
+function pickAll() { document.querySelectorAll('#refCands img:not(.done)').forEach(im => im.classList.add('pick')); drawPick(); }
+async function addPicked() {
+  const ims = Array.from(document.querySelectorAll('#refCands img.pick'));
+  const ok = await addRefFrom(ims.map(im => im.dataset.url));
+  ims.forEach(im => { if (ok.includes(im.dataset.url)) { im.classList.remove('pick'); im.classList.add('done'); } });
+  drawPick();
+}
+/** よそのサイトの画像を読んで、まとめて参考画像に入れる。入ったURLを返す（読めないものがあっても、残りは入れる） */
+async function addRefFrom(urls) {
+  const no = STATE.current.no, got = [];
+  busy(`画像${urls.length}枚を読み込んでいます...`);
+  let k = 0;
+  await Promise.all([0, 1, 2, 3].map(async () => { while (k < urls.length) { const i = k++; try { got[i] = { u: urls[i], f: await refImageFile(urls[i]) }; } catch (e) { got[i] = { u: urls[i], e }; } } }));
+  busy('');
+  const ok = got.filter(g => g.f), ng = got.filter(g => g.e);
+  const saved = ok.length ? await addRefFiles(ok.map(g => g.f), no) : false;
+  if (ng.length) showMsg(`${ng.length}枚は読めませんでした（${errText(ng[0].e)}）。画像を保存して「ファイルから」で入れてください。`);
+  return saved ? ok.map(g => g.u) : [];
 }
 // よそのウィンドウから画像を落とす。写真の並べ替え（VIEW.drag）や、文字の移動には手を出さない
 function refDrag(ev) {
   if (SHOOT || VIEW.drag || !STATE.current || $('viewDetail').classList.contains('hidden') || document.querySelector('.quick, .picker')) return false;
   const t = Array.from(ev.dataTransfer ? ev.dataTransfer.types : []);
-  return t.includes('Files') || t.includes('text/uri-list');
+  // 範囲を選んで何枚もまとめて落とすと text/html だけになる。入力欄の上なら、文字の移動として任せる
+  return t.includes('Files') || t.includes('text/uri-list') || (t.includes('text/html') && !(ev.target.closest && ev.target.closest('input,textarea')));
 }
 let dragOff = null;
 document.addEventListener('dragover', ev => {
@@ -2179,12 +2234,12 @@ document.addEventListener('drop', async ev => {
   if (!refDrag(ev)) return;
   ev.preventDefault(); document.body.classList.remove('dragRef');
   const dt = ev.dataTransfer, files = Array.from(dt.files || []).filter(f => /^image\//.test(f.type));
-  const im = new DOMParser().parseFromString(dt.getData('text/html') || '', 'text/html').querySelector('img[src]');
-  const link = (dt.getData('text/uri-list') || '').split(/\r?\n/).find(l => /^https?:/.test(l)) || '';
+  const srcs = Array.from(new DOMParser().parseFromString(dt.getData('text/html') || '', 'text/html').querySelectorAll('img[src]')).map(x => x.getAttribute('src'))
+    .filter((u, i, a) => /^(https?:|data:image\/)/.test(u) && a.indexOf(u) === i);
+  const links = siteUrls(dt.getData('text/uri-list'));
   if (files.length) { await addRefFiles(files); return; }
-  const src = im ? im.getAttribute('src') : '';
-  if (/^(https?:|data:image\/)/.test(src)) { await addRefFrom(src); return; }
-  if (link) { $('refUrl').value = link; await loadRefUrl(); return; }
+  if (srcs.length) { await addRefFrom(srcs); return; }
+  if (links.length) { await loadSites(links); return; }
   toast('画像として読めませんでした');
 });
 $('addRefPhotos').addEventListener('change', (ev) => {
@@ -2192,13 +2247,13 @@ $('addRefPhotos').addEventListener('change', (ev) => {
   ev.target.value = '';
   if (files.length) addRefFiles(files);
 });
-async function addRefFiles(files) {
-  const no = STATE.current.no;
+async function addRefFiles(files, at) {
+  const no = at || STATE.current.no;
   busy(`参考画像${files.length}枚を足しています...`);
   try {
-    const list = await call('apiAddRefPhotos', no, await resizeAll(files));
+    const list = await refTurn(async () => call('apiAddRefPhotos', no, await resizeAll(files)));
     if (STATE.current && STATE.current.no === no) renderRefPhotos(list);
-    toast('参考画像を足しました');
+    toast(`参考画像を${files.length}枚足しました`);
     return true;
   } catch (e) { showMsg(errText(e)); return false; }
   finally { busy(''); }

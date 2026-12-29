@@ -578,6 +578,20 @@ ${listingRules({ no: o.no, s: s, returnable: o.returnable, name: '（Aの商品�
     }
   }
   const URL_NG = '(URL読み込み失敗：';
+  const MAX_REF_SITES = 5; // AI に読ませる参考サイトの数（1つにつき Gemini を1回使う）
+  function urlList(text) { return String(text || '').split(/\s+/).filter((u, i, a) => /^https?:\/\//.test(u) && a.indexOf(u) === i); }
+  /** 参考サイト（台帳には1行に1つ）を全部読む。読めなかったものは note に理由を入れ、AI には渡さない */
+  async function readSites(text) {
+    const urls = urlList(text).slice(0, MAX_REF_SITES);
+    const got = await Promise.all(urls.map(readUrlSpec));
+    const ng = urls.filter((u, i) => got[i].startsWith(URL_NG));
+    const ok = got.map((t, i) => ({ t: t, u: urls[i] })).filter(x => !x.t.startsWith(URL_NG));
+    const each = Math.floor(10000 / Math.max(1, ok.length)), host = u => { try { return new URL(u).hostname; } catch (e) { return u; } };
+    return {
+      spec: ok.map(x => (ok.length > 1 ? `〔参考サイト：${host(x.u)}〕\n` : '') + x.t.substring(0, Math.min(5000, each))).join('\n'),
+      note: ng.length ? `参考サイトのURLを読めなかったので、それを除いて作りました（${ng.map(host).join('、')}）。画像を参考画像に入れると確実です。${got[urls.indexOf(ng[0])]}` : ''
+    };
+  }
   /** 参考サイトのURLだけを変える */
   async function apiSetAddUrl(no, url) {
     await setCells(await findRowByNo(no), { [COL.ADD_URL]: url || '', [COL.UPDATED]: nowText() });
@@ -697,9 +711,8 @@ ${o.no}
 
     let additionalSpec = '';
     let urlNote = '';
-    if (additionalUrl.startsWith('http')) {
-      additionalSpec = (await readUrlSpec(additionalUrl)).substring(0, 5000);
-      if (additionalSpec.startsWith(URL_NG)) { urlNote = '参考サイトのURLを読めなかったので、URLなしで作りました。画像を参考画像に入れると確実です。' + additionalSpec; additionalSpec = ''; }
+    if (urlList(additionalUrl).length) {
+      const sites = await readSites(additionalUrl); additionalSpec = sites.spec; urlNote = sites.note;
     }
 
     let smartphoneDetails = '';
@@ -1054,9 +1067,10 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: known(productName
     const row = FIRST_ROW + idx;
 
     // AI は1回（追加URLがあるときだけ、そのページを読むのに +1回）
-    let ai;
+    let ai, urlNote = '';
     try {
-      const additionalSpec = String(payload.addUrl || '').startsWith('http') ? (await readUrlSpec(payload.addUrl)).substring(0, 5000) : '';
+      const sites = await readSites(payload.addUrl); urlNote = sites.note;
+      const additionalSpec = sites.spec;
       ai = await analyzeAndWrite(payload.images.slice(0, MAX_IMAGES), { no: no, condition: condition, returnable: returnable,
         smartphone: !!payload.smartphone, template: chosen, additionalSpec: additionalSpec, needPrice: needPrice });
     } catch (e) {
@@ -1102,7 +1116,7 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: known(productName
     rowData[COL.TITLE - 1] = hasText ? await fitTitle(ai.title, s.titleMax) : '';
     rowData[COL.DESC - 1] = hasText ? String(ai.description) : '';
     rowData[COL.STATUS - 1] = hasText ? STATUS.GENERATED : STATUS.ERROR;
-    rowData[COL.NOTE - 1] = hasText ? '' : '出品文作成エラー：タイトルか説明文が空でした（「作り直す」で作れます）';
+    rowData[COL.NOTE - 1] = hasText ? urlNote : '出品文作成エラー：タイトルか説明文が空でした（「作り直す」で作れます）';
     rowData[COL.FOLDER_ID - 1] = folderId;
     rowData[COL.UPDATED - 1] = nowText();
     rowData[COL.Y_COND - 1] = YAHOO_CONDITIONS.indexOf(ai.yahooCondition) >= 0 ? ai.yahooCondition : '';
