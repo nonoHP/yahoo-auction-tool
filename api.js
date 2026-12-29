@@ -812,9 +812,10 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
   // 親フォルダの下に「受付中_日時」→ 処理を始めたら「処理中_日時」→ 登録できたら商品フォルダの中の「元の写真」
   // 失敗したら「エラー_日時」。状態・メモなどはフォルダの説明欄に JSON で持つ
   // ============================================================
-  const INBOX = { WAIT: '受付中_', WORK: '処理中_', ERR: 'エラー_' };
+  const INBOX = { SEND: '送信中_', WAIT: '受付中_', WORK: '処理中_', ERR: 'エラー_' };
   const INBOX_STALE_MS = 15 * 60 * 1000; // 処理中のまま15分たったら、途中で閉じたとみなしてやり直す
-  function inboxStamp(name) { return String(name).replace(/^(受付中|処理中|エラー)_/, ''); }
+  const INBOX_SEND_STALE_MS = 30 * 60 * 1000; // 送信中のまま30分たったら、途中で切れたとみなす
+  function inboxStamp(name) { return String(name).replace(/^(送信中|受付中|処理中|エラー)_/, ''); }
   function readMeta(desc) { try { return JSON.parse(desc || '{}') || {}; } catch (e) { return {}; } }
 
   /** 撮ったままの元の写真と、状態・メモなどを「受付中_日時」に保存する（AI の処理より先。失敗しても写真が残る） */
@@ -823,7 +824,7 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
     m.count = files.length; m.savedAt = nowText();
     // 上げている間は「送信中_」。全部上げ終わってから「受付中_」にする（途中で切れたものを整理で拾わない）
     const stamp = stampText();
-    const id = await createFolder('送信中_' + stamp, need('folderId'), JSON.stringify(m));
+    const id = await createFolder(INBOX.SEND + stamp, need('folderId'), JSON.stringify(m));
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       const ext = (String(f.name || '').match(/\.[A-Za-z0-9]+$/) || ['.jpg'])[0];
@@ -834,19 +835,26 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
     });
     return id;
   }
-  /** 受付中・処理中・エラーの一覧（古い順） */
+  /** 撮った順に並べるための時刻（撮影ページが付けた shotAt。なければフォルダ名の日時） */
+  function inboxOrder(f, meta) {
+    if (Number(meta.shotAt)) return Number(meta.shotAt);
+    const m = inboxStamp(f.name).match(/^(\d\d)(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)/);
+    return m ? new Date(2000 + +m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : 0;
+  }
+  /** 送信中・受付中・処理中・エラーの一覧（撮った順） */
   async function apiListInbox() {
     const parent = need('folderId');
     const out = [];
-    for (const [state, prefix] of [['待ち', INBOX.WAIT], ['処理中', INBOX.WORK], ['エラー', INBOX.ERR]]) {
+    for (const [state, prefix] of [['送信中', INBOX.SEND], ['待ち', INBOX.WAIT], ['処理中', INBOX.WORK], ['エラー', INBOX.ERR]]) {
       const fs = await driveList(`'${parent}' in parents and mimeType='application/vnd.google-apps.folder' and name contains '${prefix}' and trashed=false`, 'id,name,description,modifiedTime');
       fs.filter(f => f.name.startsWith(prefix)).forEach(f => {
         const meta = readMeta(f.description);
         const stale = state === '処理中' && f.modifiedTime && Date.now() - Date.parse(f.modifiedTime) > INBOX_STALE_MS;
-        out.push({ id: f.id, name: f.name, state: stale ? '待ち' : state, meta: meta, error: meta.error || '' });
+        const cut = state === '送信中' && f.modifiedTime && Date.now() - Date.parse(f.modifiedTime) > INBOX_SEND_STALE_MS;
+        out.push({ id: f.id, name: f.name, state: stale ? '待ち' : cut ? '送信切れ' : state, meta: meta, error: meta.error || '', order: inboxOrder(f, meta) });
       });
     }
-    return out.sort((a, b) => inboxStamp(a.name).localeCompare(inboxStamp(b.name)));
+    return out.sort((a, b) => a.order - b.order || inboxStamp(a.name).localeCompare(inboxStamp(b.name)));
   }
   /** 処理を始める印（フォルダ名を「処理中_」に）。ほかの端末がすでに始めていたら false */
   async function apiClaimInbox(id) {
@@ -895,7 +903,8 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
     const f = await gjson(`${DRIVE}/${encodeURIComponent(id)}?fields=name,modifiedTime,trashed&supportsAllDrives=true`);
     if (f.trashed) return;
     const stale = f.name.startsWith(INBOX.WORK) && f.modifiedTime && Date.now() - Date.parse(f.modifiedTime) > INBOX_STALE_MS;
-    if (!f.name.startsWith(INBOX.WAIT) && !f.name.startsWith(INBOX.ERR) && !stale) throw new Error('処理中か、登録が終わったものなので削除できません');
+    const cut = f.name.startsWith(INBOX.SEND) && f.modifiedTime && Date.now() - Date.parse(f.modifiedTime) > INBOX_SEND_STALE_MS;
+    if (!f.name.startsWith(INBOX.WAIT) && !f.name.startsWith(INBOX.ERR) && !stale && !cut) throw new Error('処理中か、登録が終わったものなので削除できません');
     await gjson(`${DRIVE}/${encodeURIComponent(id)}?fields=id&supportsAllDrives=true`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true })
     });
@@ -904,10 +913,26 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
   // 同時に処理している登録が使う番号・行（行に書き終わるまで押さえておく）
   const RESERVED = [];
   async function apiRegisterItem(payload) {
-    const holder = {};
+    const holder = { rsv: payload.rsv || null };
+    let keep = false;
     try { return await registerItem(payload, holder); }
-    finally { const i = RESERVED.indexOf(holder.rsv); if (i >= 0) RESERVED.splice(i, 1); }
+    catch (e) { keep = !!payload.rsv && e.code !== 'NO_TAKEN'; throw e; } // 先に取った番号は「もう一度」でも同じものを使う
+    finally { if (!keep) apiReleaseNo(holder.rsv); }
   }
+  /** 番号（一番大きい G 番号＋1）と、書く行（B列の最初の空き）を押さえる。呼んだ順に小さい番号になる */
+  async function reserveNo() {
+    const nos = await readNoColumn();
+    let max = 0;
+    nos.forEach(v => { if (/^G\d+$/.test(v)) max = Math.max(max, parseInt(v.substring(1), 10)); });
+    RESERVED.forEach(r => { max = Math.max(max, r.n); });
+    let idx = nos.findIndex((v, i) => !v && !RESERVED.some(r => r.idx === i));
+    if (idx < 0) idx = Math.max(nos.length, ...RESERVED.map(r => r.idx + 1));
+    const rsv = { n: max + 1, idx: idx, no: `G${String(max + 1).padStart(4, '0')}` };
+    RESERVED.push(rsv);
+    return rsv;
+  }
+  async function apiReserveNo() { return reserveNo(); }
+  function apiReleaseNo(rsv) { const i = RESERVED.indexOf(rsv); if (i >= 0) RESERVED.splice(i, 1); }
   async function registerItem(payload, holder) {
     if (!payload.images || !payload.images.length) throw new Error('写真がありません');
     const s = await getSettings();
@@ -917,15 +942,9 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
     const returnable = !!payload.returnable || s.defaultReturn;
     const needPrice = !toNum(payload.startPrice);
 
-    // 番号を決める（一番大きい G 番号＋1）と、書く行（B列の最初の空き）。説明文の⑤管理番号に使うので先に決める
-    const nos = await readNoColumn();
-    let max = 0;
-    nos.forEach(v => { if (/^G\d+$/.test(v)) max = Math.max(max, parseInt(v.substring(1), 10)); });
-    RESERVED.forEach(r => { max = Math.max(max, r.n); });
-    const no = `G${String(max + 1).padStart(4, '0')}`;
-    let idx = nos.findIndex((v, i) => !v && !RESERVED.some(r => r.idx === i));
-    if (idx < 0) idx = Math.max(nos.length, ...RESERVED.map(r => r.idx + 1));
-    holder.rsv = { n: max + 1, idx: idx }; RESERVED.push(holder.rsv);
+    // 番号と行。整理では撮影順に先に取ってある（apiReserveNo）。なければここで取る。説明文の⑤管理番号に使うので AI より先に決める
+    if (!holder.rsv) holder.rsv = await reserveNo();
+    const idx = holder.rsv.idx, no = holder.rsv.no;
     const row = FIRST_ROW + idx;
 
     // AI は1回（追加URLがあるときだけ、そのページを読むのに +1回）
@@ -992,7 +1011,7 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
     try {
       // ほかの端末が同じ番号・同じ行を先に使っていないか、書く直前に読み直す
       const now = await readNoColumn();
-      if (now.indexOf(no) >= 0 || (now[idx] && now[idx] !== '')) throw new Error(`管理番号 ${no} か行が、ほかの端末の登録と重なりました。「もう一度」で新しい番号を取り直せます`);
+      if (now.indexOf(no) >= 0 || (now[idx] && now[idx] !== '')) throw Object.assign(new Error(`管理番号 ${no} か行が、ほかの端末の登録と重なりました。「もう一度」で新しい番号を取り直せます`), { code: 'NO_TAKEN' });
       await putValues(`${q(DB_SHEET)}!B${row}:${colL(LAST_COL)}${row}`, [rowData.slice(1)]);
     } catch (e) {
       // 台帳に入らなかった。できかけの商品フォルダは、やり直しで重複しないようゴミ箱へ（元の写真の受付フォルダは動かしていない）
@@ -1177,18 +1196,42 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
   // ---------- 写真 ----------
   const photoUrls = [];
   /** 写真の一覧（最大20枚。画面に出すため、このブラウザに読み込む） */
-  async function apiGetPhotos(no) {
+  /** 写真を読む（同時に4枚ずつ） */
+  async function fetchPhotos(no) {
     const folderId = await getFolderIdForNo(no);
-    if (!folderId) return [];
-    const files = (await sortedImageFiles(folderId)).slice(0, 60);
-    while (photoUrls.length) URL.revokeObjectURL(photoUrls.pop());
-    const out = [];
-    for (const f of files) {
-      let src = '';
-      try { src = URL.createObjectURL(await fileBlob(f.id)); photoUrls.push(src); } catch (e) { if (e.code === 'LOGIN') throw e; }
-      out.push({ id: f.id, name: f.name, src: src });
-    }
+    const files = folderId ? (await sortedImageFiles(folderId)).slice(0, 60) : [];
+    const out = files.map(f => ({ id: f.id, name: f.name, src: '' }));
+    let next = 0;
+    await Promise.all([0, 1, 2, 3].map(async () => {
+      while (next < out.length) {
+        const o = out[next++];
+        try { o.src = URL.createObjectURL(await fileBlob(o.id)); } catch (e) { if (e.code === 'LOGIN') throw e; }
+      }
+    }));
     return out;
+  }
+  function dropPhotos(list) { list.forEach(o => { if (o.src) URL.revokeObjectURL(o.src); }); }
+  let photoAhead = null, photoSeq = 0; // 先読みした1件 / 最後に頼まれた読み込み
+  /** 次に見る商品の写真を先に読んでおく */
+  function apiPrefetchPhotos(no) {
+    if (photoAhead && photoAhead.no === no) return;
+    if (photoAhead) photoAhead.list.then(dropPhotos, () => {});
+    photoAhead = { no: no, at: Date.now(), list: fetchPhotos(no) };
+    photoAhead.list.catch(() => {});
+  }
+  async function apiGetPhotos(no) {
+    const seq = ++photoSeq;
+    let list = null;
+    if (photoAhead && photoAhead.no === no) {
+      const a = photoAhead; photoAhead = null;
+      if (Date.now() - a.at < 10 * 60 * 1000) { try { list = await a.list; } catch (e) { /* 先読みの失敗は、下で読み直す */ } }
+      else a.list.then(dropPhotos, () => {});
+    }
+    if (!list) list = await fetchPhotos(no);
+    if (seq !== photoSeq) { dropPhotos(list); return []; } // もう別の商品を見ている
+    while (photoUrls.length) URL.revokeObjectURL(photoUrls.pop());
+    list.forEach(o => { if (o.src) photoUrls.push(o.src); });
+    return list;
   }
 
   /** 写真を足す */
@@ -1465,8 +1508,8 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
   const API = {
     unlocked,
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, loginLeft: loginLeft, setupSheets: setupSheets, onLoginNeeded: null,
-    apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiListInbox, apiClaimInbox, apiInboxFiles, apiInboxError, apiInboxRetry, apiDeleteInbox, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
-    apiMarkListed, apiApprove, apiMarkOldListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiAddPhotos, apiGetRefPhotos, apiAddRefPhotos, apiDeleteRefPhoto, apiUseRefAsListing, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
+    apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiListInbox, apiClaimInbox, apiInboxFiles, apiInboxError, apiInboxRetry, apiDeleteInbox, apiReserveNo, apiReleaseNo, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
+    apiMarkListed, apiApprove, apiMarkOldListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiPrefetchPhotos, apiAddPhotos, apiGetRefPhotos, apiAddRefPhotos, apiDeleteRefPhoto, apiUseRefAsListing, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
     getSettings, auctownProblems, buildAuctownCsv, loadCategories, matchCategory, autoCategory,
     _test: { colL, toNum, yen, folderName, parseJsonLoose, addHistoryText, isTrue }
   };

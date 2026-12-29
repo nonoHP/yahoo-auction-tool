@@ -77,6 +77,49 @@ try{if(location.hostname==='nonohp.github.io'){
   .q:last-child { border-bottom:0; }
   .q .st { font-size:12px; white-space:nowrap; }
   .q .err { color:var(--warn); font-size:12px; }
+  /* とりまとめ：流れの件数と商品の一覧 */
+  .flow { display:grid; grid-template-columns:repeat(5,1fr); gap:4px; }
+  .flow div { background:#f3f3f6; border-radius:8px; padding:7px 2px; text-align:center; font-size:11px; color:var(--sub); }
+  .flow b { display:block; font-size:20px; line-height:1.2; color:#bbb; }
+  .flow .has { background:#e8f1fd; color:#0b4a8f; } .flow .has b { color:#0b4a8f; }
+  .flow .now { background:#fff1d6; color:#8a5200; } .flow .now b { color:#8a5200; }
+  .flow .done { background:#e2f5e7; color:#14692d; } .flow .done b { color:#14692d; }
+  .fg { font-size:13px; font-weight:bold; margin:14px 0 4px; }
+  .fr { border:1px solid var(--line); border-left:5px solid #ccc; border-radius:8px; padding:8px 10px; margin-bottom:6px; font-size:14px; background:#fff; }
+  .fr { display:flex; justify-content:space-between; align-items:center; gap:8px; } .fr .tx { min-width:0; overflow-wrap:anywhere; } .fr .fb { display:flex; flex-direction:column; gap:4px; flex:none; }
+  .fr.open { cursor:pointer; } .fr.open:hover { background:#fafafa; }
+  .fr.cur { outline:2px solid var(--main); outline-offset:-1px; }
+  .fr .s { font-size:12px; color:var(--sub); margin-top:2px; }
+  .fr.err { border-left-color:var(--warn); background:#fff5f5; } .fr.err .s { color:var(--warn); }
+  .fr.work { border-left-color:#ef9b00; } .fr.work .s { color:#8a5200; }
+  .fr.up { border-left-color:#7aa7d9; }
+  .fr.chk { border-left-color:#0b67c2; } .fr.chk .s { color:#0b4a8f; }
+  .fr.ok { border-left-color:var(--ok); } .fr.ok .s { color:#14692d; }
+  .fr .warnT { color:#b85c00; font-weight:bold; }
+  /* 確認の画面 */
+  .dCols { display:flex; flex-direction:column; } .dCol { display:contents; }
+  .o1 { order:1; } .o2 { order:2; } .o3 { order:3; } .o4 { order:4; } .o5 { order:5; } .o6 { order:6; }
+  #dBig { width:100%; height:44vh; object-fit:contain; background:#f3f3f6; border-radius:8px; cursor:pointer; display:block; margin-top:8px; }
+  #dThumbs img { cursor:pointer; } #dThumbs img.on { outline:3px solid var(--main); }
+  #reviewBar { position:sticky; top:var(--hh,84px); z-index:9; display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:10px 12px; }
+  #reviewBar .main { flex:1; min-width:180px; padding:13px; font-size:16px; background:var(--ok); }
+  .flag { display:inline-block; background:#fff1d6; color:#8a5200; border-radius:6px; padding:3px 8px; font-size:12px; font-weight:bold; margin:6px 6px 0 0; }
+  /* 広い画面：左に一覧、右に中身 */
+  @media (min-width:1000px) {
+    body:not(.shoot) main { max-width:1240px; }
+    body:not(.shoot) #viewSettings { max-width:760px; margin:0 auto; }
+    #list { display:grid; grid-template-columns:repeat(auto-fill,minmax(340px,1fr)); gap:0 12px; align-items:start; }
+    #list > :not(.item) { grid-column:1 / -1; }
+    body.split main { max-width:1720px; display:grid; grid-template-columns:360px minmax(0,1fr); gap:0 14px; align-items:start; }
+    body.split #globalMsg { grid-column:1 / -1; }
+    body.split .side { position:sticky; top:calc(var(--hh,84px) + 8px); max-height:calc(100vh - var(--hh,84px) - 16px); overflow-y:auto; }
+    body.split #viewDetail > .back { display:none; }
+    body.split #viewDetail > .card { margin-top:0 !important; }
+    body.split .dCols { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); gap:0 12px; align-items:start; }
+    body.split .dCol { display:block; min-width:0; }
+    body.split #dTitle { height:4.6em; }
+    body.split #dDesc { height:max(320px, calc(100vh - 470px)); }
+  }
   .history { font-size:13px; white-space:pre-wrap; color:#444; background:#fafafa; border-radius:8px; padding:8px; margin-top:8px; }
   .copyline { display:flex; gap:6px; align-items:center; }
   .copyline > :first-child { flex:1; }
@@ -200,22 +243,17 @@ try{if(location.hostname==='nonohp.github.io'){
   <!-- ===== とりまとめ（iPad・パソコン） ===== -->
   <section id="viewHome">
     <div class="card">
-      <h2>① 整理（スマホで撮ったもの）</h2>
-      <div class="homeRow"><span>受付中（まだ出品文がない）</span><b id="hInbox">—</b></div>
-      <div class="homeRow"><span>エラー（下の一覧で「もう一度」）</span><b id="hInboxErr">—</b></div>
-      <button class="btn main wide" id="btnTidy" onclick="tidyNow()" style="margin-top:8px">整理を実行<span class="subl">AIが写真を読み取り、フォルダ・スプレッドシート・出品文を作ります（終わるまでこの画面を開いておく）</span></button>
-      <div id="homeQueue"></div>
+      <div class="flow" id="flow"></div>
+      <button class="btn main wide" id="btnTidy" onclick="tidyNow()" style="margin-top:10px">整理を実行</button>
+      <p class="hint" id="flowHint"></p>
+      <div id="flowList"></div>
+      <button class="btn wide hidden" id="btnReady" style="margin-top:10px" onclick="openFilter('出品待ち')"></button>
+      <button class="btn wide hidden" id="btnAction" style="margin-top:8px" onclick="openFilter('要対応')"></button>
     </div>
     <div class="card hidden" id="oldCard">
       <h2>昔の商品（ツールを使う前の行）</h2>
       <p class="hint" id="oldText"></p>
       <button class="btn wide" style="margin-top:8px" onclick="markOldListed()">まとめて「出品済」にする</button>
-    </div>
-    <div class="card">
-      <h2>② 確認・修正 → ③ 出品</h2>
-      <div class="homeRow"><span>確認待ち（中身を見て直す →「出品OK」）</span><span class="row"><b id="hCheck">—</b><button class="btn sm" onclick="openFilter('確認待ち')">見る</button></span></div>
-      <div class="homeRow"><span>出品待ち（出品OK。オークタウンの ZIP にする）</span><span class="row"><b id="hReady">—</b><button class="btn sm" onclick="openFilter('出品待ち')">見る</button></span></div>
-      <div class="homeRow"><span>要対応（未落札・エラーなど）</span><span class="row"><b id="hAction">—</b><button class="btn sm" onclick="openFilter('要対応')">見る</button></span></div>
     </div>
     <div class="card">
       <h2>スマホの撮影ページ</h2>
@@ -228,6 +266,9 @@ try{if(location.hostname==='nonohp.github.io'){
     </div>
   </section>
 
+  <!-- 広い画面で、右に出す商品がないとき -->
+  <section id="viewEmpty" class="hidden"><div class="card" style="text-align:center;color:#777;padding:60px 20px" id="emptyText"></div></section>
+
   <!-- ===== 撮影（スマホ） ===== -->
   <section id="viewNew" class="hidden">
     <div class="card hidden" id="shootHead">
@@ -235,9 +276,9 @@ try{if(location.hostname==='nonohp.github.io'){
       <p class="hint">写真と状態・メモを入れて送るだけ。出品文はとりまとめページの「整理を実行」で作ります。</p>
     </div>
     <div class="card hidden" id="queueCard">
-      <h2 id="queueTitle">登録の順番待ち</h2>
+      <h2 id="queueTitle">送ったもの</h2>
       <div id="queueList"></div>
-      <p id="queueHint" style="font-size:12px;color:#777;margin:8px 0 0">処理が終わるまで、この画面を閉じないでください。</p>
+      <p id="queueHint" style="font-size:14px;margin:8px 0 0"></p>
     </div>
 
     <div class="card">
@@ -299,16 +340,26 @@ try{if(location.hostname==='nonohp.github.io'){
 
   <!-- ===== 詳細 ===== -->
   <section id="viewDetail" class="hidden">
-    <button class="btn" onclick="showTab('list')">← 一覧へ</button>
+    <button class="btn back" onclick="showTab(STATE.side)">← 戻る</button>
     <div class="card" style="margin-top:10px">
       <div class="row" style="justify-content:space-between">
         <div><b id="dNo"></b> <span id="dName"></span></div>
         <span class="badge" id="dStatus"></span>
       </div>
+      <div id="dSum" style="font-size:14px;margin-top:4px"></div>
       <div class="links" id="dLinks"></div>
+      <div id="dFlags"></div>
       <div class="msg err hidden" id="dNote"></div>
     </div>
 
+    <div class="card hidden" id="reviewBar">
+      <button class="btn main" onclick="okNext()" title="⌘＋Enter でも押せます">✓ 出品OKにして次へ</button>
+      <button class="btn" onclick="skipNext()">あとで</button>
+      <span class="hint" style="margin:0" id="reviewLeft"></span>
+    </div>
+    <div class="dCols">
+    <div class="dCol">
+    <div class="o1">
     <!-- 写真 -->
     <div class="card">
       <div class="row" style="justify-content:space-between">
@@ -319,9 +370,31 @@ try{if(location.hostname==='nonohp.github.io'){
         </div>
       </div>
       <input type="file" id="addPhotos" accept="image/*" multiple class="hidden">
+      <img id="dBig" class="hidden" alt="" onclick="bigStep()">
       <div class="thumbs" id="dThumbs"></div>
     </div>
-
+    </div>
+    <div class="o3">
+    <!-- 出品の項目 -->
+    <div class="card">
+      <h2>出品の項目</h2>
+      <label class="lb">ヤフオクの商品の状態</label>
+      <select id="fYCond" onchange="listingDirty()"></select>
+      <label class="lb">カテゴリ（AIの案。ヤフオクで正しいか確かめてください）</label>
+      <div class="copyline"><input type="text" id="fCategory" oninput="listingDirty()"><button class="btn sm" onclick="copyField('fCategory','カテゴリ')">コピー</button></div>
+      <label class="lb">カテゴリID（オークタウン用。登録のとき自動で入る。違うときは「候補」から選ぶ）</label>
+      <div class="copyline"><input type="text" id="fCatId" inputmode="numeric" placeholder="例：2084245309" oninput="listingDirty()"><button class="btn sm" onclick="findCatId()">候補</button></div>
+      <div id="catCands"></div>
+      <div class="grid2">
+        <div><label class="lb">開始価格（円）</label><input type="number" id="fStart" oninput="listingDirty()"></div>
+        <div><label class="lb">即決価格（円）</label><input type="number" id="fBuy" oninput="listingDirty()"></div>
+        <div><label class="lb">出品期間（日）</label><input type="number" id="fDuration" min="1" max="7" oninput="listingDirty()"></div>
+        <div><label class="lb">発送までの日数</label><select id="fShipDays" onchange="listingDirty()"></select></div>
+      </div>
+      <button class="btn ok wide hidden" id="btnSaveListing" onclick="saveListing()" style="margin-top:10px">出品の項目を保存</button>
+    </div>
+    </div>
+    <div class="o5">
     <!-- 参考画像（購入ページの写真など。出品用の写真とは別。出品文を作り直すときだけ AI に渡す） -->
     <div class="card">
       <div class="row" style="justify-content:space-between">
@@ -332,7 +405,10 @@ try{if(location.hostname==='nonohp.github.io'){
       <input type="file" id="addRefPhotos" accept="image/*" multiple class="hidden">
       <div class="thumbs" id="dRefThumbs"></div>
     </div>
-
+    </div>
+    </div>
+    <div class="dCol">
+    <div class="o2">
     <div id="dNoText" class="card hidden">
       <p>まだ出品文がありません。</p>
       <button class="btn main wide" onclick="generate(false)">出品文を作る</button>
@@ -356,6 +432,8 @@ try{if(location.hostname==='nonohp.github.io'){
         <button class="btn ok wide hidden" id="btnSave" onclick="saveFinal()" style="margin-top:8px">手直しを保存</button>
       </div>
     </div>
+    </div>
+    <div class="o4">
     <div id="dAiArea" class="card">
       <h2>AIで直す（指示を書いて押す）</h2>
       <label class="lb">タイトルへの指示</label>
@@ -365,7 +443,8 @@ try{if(location.hostname==='nonohp.github.io'){
       <button class="btn wide" style="margin-top:8px" onclick="refine()">この指示で直す</button>
       <button class="btn wide" style="margin-top:8px" onclick="generate(true)">最初から作り直す</button>
     </div>
-
+    </div>
+    <div class="o6">
     <div class="card">
       <button class="btn main wide" onclick="copyAll()">AppTool 用にまとめてコピー（タイトル・説明文・状態・カテゴリ・価格）</button>
     </div>
@@ -377,25 +456,6 @@ try{if(location.hostname==='nonohp.github.io'){
         <button class="btn wide" style="margin-top:8px" onclick="suggestPrice()">提案してもらう</button>
         <div id="priceSuggest" class="hint"></div>
       </details>
-    </div>
-
-    <!-- 出品の項目 -->
-    <div class="card">
-      <h2>出品の項目</h2>
-      <label class="lb">ヤフオクの商品の状態</label>
-      <select id="fYCond" onchange="listingDirty()"></select>
-      <label class="lb">カテゴリ（AIの案。ヤフオクで正しいか確かめてください）</label>
-      <div class="copyline"><input type="text" id="fCategory" oninput="listingDirty()"><button class="btn sm" onclick="copyField('fCategory','カテゴリ')">コピー</button></div>
-      <label class="lb">カテゴリID（オークタウン用。登録のとき自動で入る。違うときは「候補」から選ぶ）</label>
-      <div class="copyline"><input type="text" id="fCatId" inputmode="numeric" placeholder="例：2084245309" oninput="listingDirty()"><button class="btn sm" onclick="findCatId()">候補</button></div>
-      <div id="catCands"></div>
-      <div class="grid2">
-        <div><label class="lb">開始価格（円）</label><input type="number" id="fStart" oninput="listingDirty()"></div>
-        <div><label class="lb">即決価格（円）</label><input type="number" id="fBuy" oninput="listingDirty()"></div>
-        <div><label class="lb">出品期間（日）</label><input type="number" id="fDuration" min="1" max="7" oninput="listingDirty()"></div>
-        <div><label class="lb">発送までの日数</label><select id="fShipDays" onchange="listingDirty()"></select></div>
-      </div>
-      <button class="btn ok wide hidden" id="btnSaveListing" onclick="saveListing()" style="margin-top:10px">出品の項目を保存</button>
     </div>
 
     <!-- 出品・再出品・落札 -->
@@ -427,6 +487,9 @@ try{if(location.hostname==='nonohp.github.io'){
         <div id="dSpec" style="font-size:13px;white-space:pre-wrap;color:#555"></div>
       </details>
     </div>
+    </div>
+    </div>
+    </div>
   </section>
 </main>
 
@@ -457,9 +520,10 @@ try{if(location.hostname==='nonohp.github.io'){
 
 <script>
 let STATE = {
+  tab: '', side: 'home', current: null, opening: false,
   conditions: [], yahooConditions: [], shipDaysOptions: [], templates: [],
   titleMax: 65, discountRate: 0, hardToSell: 3,
-  items: [], filter: '確認待ち', cond: '', tpl: '自動', current: null, dirty: false, listingDirty: false
+  items: [], filter: '確認待ち', cond: '', tpl: '自動', dirty: false, listingDirty: false
 };
 let PHOTOS = [];
 // ヤフオクの画像の決まり（公式ヘルプ 2026-12-08 確認）：1枚5MBまで・JPEG・1商品10枚まで・長い辺1200pxを超えると縮小される
@@ -520,11 +584,6 @@ function setupMode() {
   if (!navigator.share) $('shootShare').classList.add('hidden');
   if (SHOOT) {
     document.title = 'ヤフオク 撮影';
-    $('queueTitle').textContent = '送ったもの';
-    $('queueHint').textContent = 'ドライブに上げ終わるまで、この画面を閉じないでください。';
-  } else {
-    $('homeQueue').appendChild($('queueCard')); // とりまとめでは、整理の進み具合を①の下に出す
-    $('queueCard').classList.remove('card');
   }
   showTab(SHOOT ? 'new' : 'home');
 }
@@ -548,7 +607,7 @@ async function loadAll() {
     renderCondChips(); renderTplChips(); renderStatusChips(); renderList();
     loginState();
     renderHome();
-    if (init.ready && init.loggedIn) startInboxWatch();
+    if (init.ready && init.loggedIn) { startInboxWatch(); autoOpen(); }
     if (!init.ready) { showTab('settings'); showMsg('はじめに「設定」でスプレッドシートID・写真の親フォルダID・GoogleのクライアントIDを入れてください。', 'info'); }
     else if (!init.loggedIn) showMsg('右上の「Googleにログイン」を押してください。', 'info');
   } catch (e) {
@@ -585,19 +644,36 @@ window.addEventListener('beforeunload', (e) => {
   if (QUEUE.some(q => q.state === '待ち' || q.state === '処理中' || (SHOOT && q.state === 'エラー' && !q.origId))) { e.preventDefault(); e.returnValue = ''; } // 撮影ページの送れていない写真は閉じると消える
 });
 
-function showTab(name) {
+// 広い画面では、左に一覧（とりまとめ か 一覧）・右に商品の中身を並べる
+const WIDE = matchMedia('(min-width:1000px)');
+WIDE.addEventListener('change', () => { if (!SHOOT && STATE.tab) showTab(STATE.tab, true); });
+function setHeaderH() { document.documentElement.style.setProperty('--hh', document.querySelector('header').offsetHeight + 'px'); }
+window.addEventListener('resize', setHeaderH);
+function showTab(name, keepScroll) {
   if (SHOOT && name !== 'new') { location.href = './'; return; }
-  $('viewHome').classList.toggle('hidden', name !== 'home');
+  const changed = STATE.tab !== name;
+  if (name === 'home' || name === 'list') STATE.side = name;
+  // とりまとめに戻ったとき、確認の終わった商品は片づける（手直しの途中なら残す）
+  if (name === 'home' && STATE.current && STATE.current.status !== '生成済' && !STATE.dirty && !STATE.listingDirty) STATE.current = null;
+  STATE.tab = name;
+  const split = WIDE.matches && !SHOOT && (name === 'detail' || name === 'home');
+  const home = name === 'home' || (split && STATE.side === 'home'), list = name === 'list' || (split && name === 'detail' && STATE.side === 'list');
+  const detail = name === 'detail' || (split && home && !!STATE.current);
+  document.body.classList.toggle('split', split);
+  $('viewHome').classList.toggle('hidden', !home); $('viewHome').classList.toggle('side', split && home);
+  $('viewList').classList.toggle('hidden', !list); $('viewList').classList.toggle('side', split && list);
   $('viewNew').classList.toggle('hidden', name !== 'new');
-  $('viewList').classList.toggle('hidden', name !== 'list');
-  $('viewDetail').classList.toggle('hidden', name !== 'detail');
+  $('viewDetail').classList.toggle('hidden', !detail);
+  $('viewEmpty').classList.toggle('hidden', !(split && !detail));
   $('viewSettings').classList.toggle('hidden', name !== 'settings');
   $('tabSettings').classList.toggle('on', name === 'settings');
-  $('tabHome').classList.toggle('on', name === 'home');
-  if (name === 'home') renderHome();
-  $('tabList').classList.toggle('on', name === 'list' || name === 'detail');
-  if (name === 'list') renderList();
-  window.scrollTo(0, 0);
+  $('tabHome').classList.toggle('on', home || (name === 'detail' && STATE.side === 'home'));
+  $('tabList').classList.toggle('on', list || (name === 'detail' && STATE.side === 'list'));
+  setHeaderH();
+  if (home) renderHome();
+  if (list && changed) renderList();
+  if (!keepScroll) window.scrollTo(0, 0);
+  if (name === 'home') autoOpen();
 }
 
 // ---------- 新規登録 ----------
@@ -759,7 +835,9 @@ async function enqueue() {
 }
 
 /** 順番待ちに1件入れて、処理を始める（写真を選ぶ登録とカメラ撮影で共通） */
+let lastShotAt = 0;
 function pushQueue(files, payload) {
+  payload.shotAt = lastShotAt = Math.max(Date.now(), lastShotAt + 1); // 撮った順。整理のとき、この順に番号を付ける
   const memo = payload.memo || '';
   QUEUE.push({
     id: ++queueSeq,
@@ -898,7 +976,7 @@ let queueActive = 0, inboxRunning = false, inboxTimer = null;
 
 function runQueue() {
   while (queueActive < QUEUE_CONC) {
-    const q = QUEUE.find(x => x.state === '待ち');
+    const q = QUEUE.filter(x => x.state === '待ち').sort((a, b) => (a.order || 0) - (b.order || 0))[0]; // 撮った順
     if (!q) break;
     q.state = '処理中'; queueActive++; renderQueue();
     processOne(q).finally(() => {
@@ -907,11 +985,23 @@ function runQueue() {
     });
   }
 }
+// 番号は撮った順に取る：先に始めたものが番号を取り終えるまで、次は番号を取らずに待つ（写真の読み込みや AI は同時に進む）
+let noGate = Promise.resolve();
+async function claimInOrder(q) {
+  const prev = noGate; let open; noGate = new Promise(r => { open = r; });
+  try {
+    if (!(await call('apiClaimInbox', q.origId))) return false;
+    await prev;
+    if (!q.rsv) q.rsv = await call('apiReserveNo');
+    return true;
+  } finally { prev.then(open); }
+}
 async function processOne(q) {
   try {
     if (q.inbox) {
       // ドライブの受付から読み込む（スマホで撮ったもの、やり直し）
-      if (!(await call('apiClaimInbox', q.origId))) { q.state = 'ほかの端末で処理中'; return; }
+      q.step = '準備しています'; renderQueue();
+      if (!(await claimInOrder(q))) { q.state = 'ほかの端末で処理中'; return; }
       q.step = '元の写真を読み込み中'; renderQueue();
       q.files = await call('apiInboxFiles', q.origId);
       if (!q.files.length) throw new Error('受付のフォルダに写真がありません');
@@ -923,12 +1013,13 @@ async function processOne(q) {
     }
     const images = await resizeAll(q.files, t => { q.step = t; renderQueue(); });
     q.step = 'AIが読み取り・出品文を作成中'; renderQueue();
-    const item = await call('apiRegisterItem', Object.assign({}, q.payload, { images: images, originalsFolderId: q.origId }));
-    q.state = '完了'; q.no = item.no; q.name = item.name;
+    const item = await call('apiRegisterItem', Object.assign({}, q.payload, { images: images, originalsFolderId: q.origId, rsv: q.rsv }));
+    q.state = '完了'; q.no = item.no; q.name = item.name; q.rsv = null;
     q.files = null; // メモリを空ける
-    await refreshList();
+    try { await refreshList(); autoOpen(); } catch (e) { /* 登録は済んでいる。一覧の読み直しの失敗で「エラー」にすると、やり直しで二重に登録される */ }
   } catch (e) {
     q.state = 'エラー'; q.error = errText(e);
+    if (e.code === 'NO_TAKEN') q.rsv = null;
     if (q.origId) {
       // 「エラー_」にできなかった（ログイン切れなど）ときも、「もう一度」で受付中に戻せるよう印を付ける
       q.inbox = true; q.inboxErr = true;
@@ -939,7 +1030,7 @@ async function processOne(q) {
 }
 function queueDone() {
   if (SHOOT) { if (QUEUE.some(x => x.state === '送信済')) toast('ドライブに送りました。出品文はとりまとめページの「整理を実行」で作ります'); return; }
-  if (QUEUE.some(x => x.state === '完了')) { toast('整理が終わりました。「確認待ち」で中身を見てください'); checkInbox(); }
+  if (QUEUE.some(x => x.state === '完了')) { toast('整理が終わりました'); checkInbox(); }
 }
 
 /** ドライブの受付中・エラーを読んで、件数と一覧を出す（2分ごと）。処理は「整理を実行」を押したときだけ */
@@ -949,14 +1040,24 @@ async function checkInbox() {
   try {
     const list = await call('apiListInbox');
     STATE.inbox = list;
+    const ST = { '待ち': '受付中', '処理中': 'ほかの端末で処理中' };
+    const REMOTE = ['受付中', '送信中', '送信切れ', 'ほかの端末で処理中', 'エラー']; // ドライブの状態に合わせてよいもの（この画面で処理中のものは触らない）
     list.forEach(r => {
-      if (DELETED.has(r.id) || QUEUE.some(q => q.origId === r.id)) return;
-      if (r.state !== '待ち' && r.state !== 'エラー') return;
-      const m = r.meta || {};
-      QUEUE.push({ id: ++queueSeq, inbox: true, origId: r.id, payload: m, state: r.state === 'エラー' ? 'エラー' : '受付中',
+      if (DELETED.has(r.id)) return;
+      const state = ST[r.state] || r.state, m = r.meta || {};
+      const q = QUEUE.find(x => x.origId === r.id);
+      if (q) {
+        if (!REMOTE.includes(q.state) || (q.state === 'エラー' && r.state === '処理中')) return;
+        q.state = state; q.error = r.error; q.inboxErr = r.state === 'エラー'; q.inbox = true;
+        return;
+      }
+      QUEUE.push({ id: ++queueSeq, inbox: true, origId: r.id, payload: m, state: state, order: r.order,
         error: r.error, inboxErr: r.state === 'エラー',
-        label: (m.condition || '状態なし') + (m.memo ? '／' + String(m.memo).slice(0, 20) : '') + `（写真${m.count || '?'}枚・${m.savedAt || ''}）` });
+        label: (m.condition || '状態なし') + (m.memo ? '／' + String(m.memo).slice(0, 20) : '') + `（写真${m.count || '?'}枚・${String(m.savedAt || '').replace(/^\d{4}\//, '')}）` });
     });
+    // ほかの端末で整理された・ドライブで消された受付は、一覧からも外す
+    const gone = QUEUE.filter(q => q.inbox && REMOTE.includes(q.state) && !list.some(r => r.id === q.origId));
+    if (gone.length) { gone.forEach(q => { if (q.rsv) API.apiReleaseNo(q.rsv); }); QUEUE = QUEUE.filter(q => !gone.includes(q)); refreshList().catch(() => {}); }
     renderQueue();
   } catch (e) { /* 受付が見られなくても他の操作は続ける */ }
   inboxRunning = false;
@@ -966,6 +1067,8 @@ async function tidyNow() {
   await checkInbox();
   const n = QUEUE.filter(q => q.state === '受付中').length;
   if (!n) { toast(QUEUE.some(q => q.state === '処理中' || q.state === '待ち') ? '整理しています' : '受付中はありません'); return; }
+  const up = QUEUE.filter(q => q.state === '送信中').length;
+  if (up && !confirm(`スマホから送信中のものが${up}件あります。先に整理すると、番号が撮影順にならないことがあります。\n今届いている${n}件だけ整理しますか？`)) return;
   QUEUE.forEach(q => { if (q.state === '受付中') q.state = '待ち'; });
   renderQueue(); runQueue();
 }
@@ -983,30 +1086,130 @@ async function markOldListed() {
   busy('');
 }
 function openFilter(f) { STATE.filter = f; renderStatusChips(); showTab('list'); }
+// ---------- とりまとめ（流れの件数・商品の一覧・続けて確認） ----------
+/** 確認待ちの商品（番号の小さい順＝撮った順）。ツールを使う前の行は入れない */
+function reviewList() { return STATE.items.filter(it => it.status === '生成済' && !it.noStatus).sort(byNo); }
+function byNo(a, b) { return (parseInt(a.no.slice(1), 10) || 0) - (parseInt(b.no.slice(1), 10) || 0); }
+/** 広い画面で、まだ何も開いていなければ、最初の確認待ちを右に出す */
+function autoOpen() {
+  if (SHOOT || !WIDE.matches || STATE.tab !== 'home' || STATE.current || STATE.opening || !API.loggedIn()) return;
+  const it = reviewList()[0];
+  if (it) loadDetail(it.no);
+}
+function flowRow(cls, title, sub, btns, onOpen) {
+  const row = document.createElement('div'); row.className = 'fr ' + cls + (onOpen ? ' open' : '');
+  const tx = document.createElement('div'); tx.className = 'tx'; row.appendChild(tx);
+  const t = document.createElement('div'); t.textContent = title; tx.appendChild(t);
+  const s = document.createElement('div'); s.className = 's'; s.textContent = sub; tx.appendChild(s);
+  if (btns && btns.length) {
+    const b = document.createElement('div'); b.className = 'fb';
+    btns.forEach(([label, fn]) => { const x = document.createElement('button'); x.className = 'btn sm'; x.textContent = label; x.onclick = ev => { ev.stopPropagation(); fn(); }; b.appendChild(x); });
+    row.appendChild(b);
+  }
+  if (onOpen) row.onclick = onOpen;
+  return row;
+}
 function renderHome() {
   if (SHOOT) return;
-  const st = (n) => STATE.items.filter(it => it.status === n).length;
-  $('hInbox').textContent = QUEUE.filter(q => q.state === '受付中').length + '件';
-  $('hInboxErr').textContent = QUEUE.filter(q => q.state === 'エラー').length + '件';
-  $('hCheck').textContent = st('生成済') + '件';
-  $('hReady').textContent = st('出品OK') + '件';
-  $('hAction').textContent = STATE.items.filter(needsAction).length + '件';
+  const is = (...a) => QUEUE.filter(q => a.includes(q.state)).sort((a, b) => (a.order || 0) - (b.order || 0));
+  const sending = is('送信中'), waiting = is('受付中'), working = is('待ち', '処理中', 'ほかの端末で処理中', '削除中');
+  const errs = is('エラー', '送信切れ'), local = is('待ち', '処理中').length;
+  const check = reviewList(), ready = STATE.items.filter(it => it.status === '出品OK').sort(byNo), badItems = STATE.items.filter(it => it.status === 'エラー' && !it.noStatus).sort(byNo);
+  const flow = $('flow'); flow.innerHTML = '';
+  [['送信中', sending.length, 'now'], ['写真到着', waiting.length, 'has'], ['AI整理中', working.length, 'now'], ['確認待ち', check.length, 'has'], ['出品OK', ready.length, 'done']].forEach(([label, n, cls]) => {
+    const d = document.createElement('div'); if (n) d.className = cls;
+    const b = document.createElement('b'); b.textContent = n; d.append(b, label); flow.appendChild(d);
+  });
+  const btn = $('btnTidy');
+  btn.classList.toggle('hidden', !waiting.length && !local);
+  btn.disabled = !waiting.length;
+  btn.textContent = waiting.length ? `届いた写真${waiting.length}件を整理する` : `整理しています（残り ${local}件）`;
+  $('flowHint').textContent = local ? '整理が終わるまで、この画面を閉じないでください。確認は先に進めて大丈夫です。' : '';
+
+  const box = $('flowList'); box.innerHTML = '';
+  const group = (title, rows) => { if (!rows.length) return; const h = document.createElement('div'); h.className = 'fg'; h.textContent = `${title}（${rows.length}）`; box.append(h, ...rows); };
+  const cur = STATE.current && !$('viewDetail').classList.contains('hidden') ? STATE.current.no : '';
+  const itemRow = (it, cls, sub) => {
+    const row = flowRow(cls + (it.no === cur ? ' cur' : ''), `${it.no} ${it.name || '（名前なし）'}`, sub, null, () => loadDetail(it.no));
+    if (cls === 'chk' && (!it.name || /不明/.test(it.name))) { const w = document.createElement('div'); w.className = 's warnT'; w.textContent = '⚠ 商品名が分かりませんでした'; row.firstChild.appendChild(w); }
+    return row;
+  };
+  const numbered = q => (q.rsv ? q.rsv.no + ' ' : '') + q.label;
+  group('⚠ エラー', errs.map(q => q.state === '送信切れ'
+    ? flowRow('err', q.label, '写真のアップロードが途中で止まっています。スマホで送り直してから、これは削除してください', [['削除', () => deleteInbox(q)]])
+    : flowRow('err', numbered(q), '写真は届いています。説明文が作れませんでした：' + (q.error || '理由不明'),
+      [['もう一度', () => retryItem(q).then(() => runQueue()).catch(e => showMsg(errText(e)))]].concat(q.origId ? [['削除', () => deleteInbox(q)]] : [])))
+    .concat(badItems.map(it => itemRow(it, 'err', '登録は済み。説明文が作れませんでした（押して「出品文を作る」）'))));
+  group('確認待ち', check.map(it => itemRow(it, 'chk', '✓ 説明文まで完了')));
+  // 登録できたのに一覧を読み直せなかったもの
+  group('登録できました', is('完了').filter(q => !STATE.items.some(it => it.no === q.no)).map(q => flowRow('chk', `${q.no} ${q.name}`, '✓ 説明文まで完了', null, () => loadDetail(q.no))));
+  group('アップロード中', sending.map(q => flowRow('work', q.label, 'スマホから写真を送っています…')));
+  group('AIが整理中', working.map(q => flowRow('work', numbered(q), q.state === '待ち' ? '写真は届いています。順番待ち' : q.state === '処理中' ? (q.step || '処理中') + '…' : q.state)));
+  group('整理を待っている写真', waiting.map(q => flowRow('up', q.label, '✓ アップロード完了・説明文はまだ', [['削除', () => deleteInbox(q)]])));
+  if (ready.length) {
+    const d = document.createElement('details'); d.open = !!STATE.readyOpen; d.ontoggle = () => { STATE.readyOpen = d.open; };
+    const m = document.createElement('summary'); m.className = 'fg'; m.textContent = `出品OK（${ready.length}）`; d.append(m, ...ready.map(it => itemRow(it, 'ok', '✓ 確認済み。出品できます'))); box.appendChild(d);
+  }
+  const act = STATE.items.filter(it => needsAction(it) && it.status !== 'エラー').length;
+  $('btnReady').classList.toggle('hidden', !ready.length); $('btnReady').textContent = `出品OKの${ready.length}件を出品する（ZIP・AppTool）`;
+  $('btnAction').classList.toggle('hidden', !act); $('btnAction').textContent = `要対応 ${act}件（未落札・売れ残り）を見る`;
+  $('emptyText').textContent = waiting.length ? '左の「整理する」を押すと、できた商品からここに出ます。' : local ? 'AIが整理しています。できた商品からここに出ます。' : '確認待ちの商品はありません。';
+  $('reviewLeft').textContent = `確認待ち 残り${check.length}件`;
+
   const old = STATE.items.filter(it => it.noStatus);
   $('oldCard').classList.toggle('hidden', !old.length);
-  if (old.length) $('oldText').textContent = `ステータスが空の行が ${old.length}件あります（${old[old.length - 1].no}〜${old[0].no} など）。ツールを使う前からある商品で、今は「確認待ち」に数えられています。`;
-  const running = QUEUE.filter(q => q.state === '待ち' || q.state === '処理中').length;
-  $('btnTidy').firstChild.textContent = running ? `整理しています（残り ${running}件）` : '整理を実行';
+  if (old.length) $('oldText').textContent = `ステータスが空の行が ${old.length}件あります（${old[old.length - 1].no}〜${old[0].no} など）。ツールを使う前からある商品なので、上の確認待ちには入れていません。`;
 }
+/** 今の次に確認する商品（最後まで行ったら先頭に戻る） */
+function nextReview(no) {
+  const l = reviewList().filter(it => it.no !== no), n = parseInt(no.slice(1), 10) || 0;
+  return l.find(it => (parseInt(it.no.slice(1), 10) || 0) > n) || l[0] || null;
+}
+/** 手直しがあれば保存して「出品OK」にし、次の確認待ちを開く */
+async function okNext() {
+  const cur = STATE.current; if (!cur || cur.status !== '生成済') return;
+  const no = cur.no, title = $('dTitle').value.trim();
+  if (!title || !$('dDesc').value.trim()) { showMsg('タイトルか説明文が空です。'); return; }
+  if (title.length > STATE.titleMax && !confirm(`タイトルが${title.length}文字で、上限の${STATE.titleMax}文字を超えています。このまま出品OKにしますか？`)) return;
+  const next = nextReview(no);
+  showMsg(''); busy('保存しています...');
+  const ahead = next ? call('apiGetItem', next.no).catch(() => null) : null;
+  try {
+    if (STATE.dirty) { await call('apiSaveFinal', no, title, $('dDesc').value); STATE.dirty = false; }
+    if (STATE.listingDirty) { await call('apiUpdateListing', no, listingForm()); STATE.listingDirty = false; }
+    await call('apiApprove', no, true);
+    const it = STATE.items.find(x => x.no === no); if (it) it.status = '出品OK';
+    cur.status = '出品OK';
+    refreshList().catch(() => {});
+    const item = ahead && await ahead;
+    if (item) openDetail(item);
+    else if (next) await loadDetail(next.no);
+    else { STATE.current = null; showTab('home'); }
+    toast(next ? `${no} を出品OKにしました` : `${no} を出品OKにしました。確認待ちは全部終わりです`);
+  } catch (e) { showMsg(`${no} を出品OKにできませんでした：` + errText(e)); }
+  busy('');
+}
+function skipNext() {
+  const next = nextReview(STATE.current.no);
+  if (!next) { toast('ほかに確認待ちはありません'); return; }
+  loadDetail(next.no);
+}
+document.addEventListener('keydown', ev => {
+  if (ev.key !== 'Enter' || !(ev.metaKey || ev.ctrlKey) || ev.repeat || ev.isComposing) return;
+  if (SHOOT || $('viewDetail').classList.contains('hidden') || $('reviewBar').classList.contains('hidden') || $('overlay').classList.contains('show')) return;
+  ev.preventDefault(); okNext();
+});
 
 const DELETED = new Set(); // 消した受付（読み直しと行きちがっても、一覧に戻さない）
 /** 受付中・エラーの受付を消す（ドライブのゴミ箱へ） */
 async function deleteInbox(q) {
   if (!confirm(`この受付を消しますか？（写真ごとドライブのゴミ箱に入ります）\n${q.label}`)) return;
-  if (q.state !== '受付中' && q.state !== 'エラー') { toast('整理が始まったので消せません'); return; }
+  if (!['受付中', 'エラー', '送信切れ'].includes(q.state)) { toast('整理が始まったので消せません'); return; }
   const before = q.state;
   q.state = '削除中'; renderQueue();
   try {
     await call('apiDeleteInbox', q.origId);
+    if (q.rsv) API.apiReleaseNo(q.rsv);
     DELETED.add(q.origId); QUEUE = QUEUE.filter(z => z !== q); toast('ドライブのゴミ箱に入れました');
   } catch (e) { q.state = before; showMsg('削除できませんでした：' + errText(e)); }
   renderQueue();
@@ -1048,11 +1251,14 @@ setInterval(renderCamWarn, 30 * 1000);
 function renderQueue() {
   renderCamWarn();
   const card = $('queueCard'), box = $('queueList'), badge = $('queueBadge');
-  card.classList.toggle('hidden', QUEUE.length === 0);
+  card.classList.toggle('hidden', !SHOOT || QUEUE.length === 0);
   const waiting = QUEUE.filter(q => q.state === '待ち' || q.state === '処理中').length;
   badge.classList.toggle('hidden', waiting === 0);
   badge.textContent = SHOOT ? `送信中 ${waiting}件` : `整理中 ${waiting}件`;
-  renderHome();
+  if (!SHOOT) { renderHome(); return; } // とりまとめでは、流れの一覧に出す
+  const sent = QUEUE.filter(q => q.state === '送信済').length, bad = QUEUE.filter(q => q.state === 'エラー').length;
+  $('queueTitle').textContent = waiting ? `アップロード中（残り${waiting}件）` : bad ? `⚠ 送れていません（${bad}件）` : `✓ アップロード完了（${sent}件）`;
+  $('queueHint').textContent = waiting || bad ? '全部送り終わるまで、この画面を閉じないでください。' : 'この画面は閉じても大丈夫です。';
   box.innerHTML = '';
   QUEUE.slice().reverse().forEach(q => {
     const row = document.createElement('div'); row.className = 'q';
@@ -1060,23 +1266,14 @@ function renderQueue() {
     left.textContent = q.no ? `${q.no} ${q.name}` : q.label;
     if (q.error) { const er = document.createElement('div'); er.className = 'err'; er.textContent = q.error; left.appendChild(er); }
     const right = document.createElement('div'); right.className = 'row';
-    const st = document.createElement('span'); st.className = 'st badge'; st.textContent = q.state === '処理中' ? (q.step || '処理中') + '…' : q.state;
+    const st = document.createElement('span'); st.className = 'st badge'; st.textContent = q.state === '処理中' ? (q.step || '処理中') + '…' : ({ '待ち': '送信待ち', '送信済': '✓ アップロード完了' })[q.state] || q.state;
     right.appendChild(st);
-    if (q.state === '完了') {
-      const b = document.createElement('button'); b.className = 'btn sm'; b.textContent = '開く';
-      b.onclick = () => loadDetail(q.no); right.appendChild(b);
-    }
     if (q.state === 'エラー') {
       const b = document.createElement('button'); b.className = 'btn sm'; b.textContent = 'もう一度';
       b.onclick = () => retryItem(q).then(() => runQueue()).catch(e => showMsg(errText(e)));
       right.appendChild(b);
     }
-    const inDrive = !SHOOT && q.origId && (q.state === '受付中' || q.state === 'エラー');
-    if (inDrive) {
-      const d = document.createElement('button'); d.className = 'btn sm'; d.textContent = '削除';
-      d.onclick = () => deleteInbox(q); right.appendChild(d);
-    }
-    if (!inDrive && (q.state === '完了' || q.state === 'エラー' || q.state === '送信済')) {
+    if (q.state === 'エラー' || q.state === '送信済') {
       const x = document.createElement('button'); x.className = 'btn sm'; x.textContent = '✕';
       x.onclick = () => { QUEUE = QUEUE.filter(z => z !== q); renderQueue(); }; right.appendChild(x);
     }
@@ -1167,9 +1364,25 @@ function renderSummary() {
 
 // ---------- 詳細 ----------
 async function loadDetail(no) {
+  if ((STATE.dirty || STATE.listingDirty) && STATE.current) {
+    if (STATE.current.no === no) { showTab('detail'); return; }
+    if (!confirm(`${STATE.current.no} に保存していない手直しがあります。捨てて移りますか？`)) return;
+  }
+  STATE.opening = true;
   busy('読み込み中...');
   try { openDetail(await call('apiGetItem', no)); } catch (e) { showMsg(errText(e)); }
+  STATE.opening = false;
   busy('');
+}
+/** 出品前に見てほしいところ */
+function itemFlags(it) {
+  const f = [];
+  if (!it.name || /不明/.test(it.name)) f.push('商品名が不明');
+  if (!it.model || it.model === '不明') f.push('型式が不明');
+  if (!it.startPrice) f.push('開始価格が空');
+  if (!it.yahooCondition) f.push('商品の状態が未選択');
+  if (!it.catId) f.push('カテゴリIDが空');
+  return f;
 }
 
 function openDetail(item, keepPhotos) {
@@ -1189,6 +1402,11 @@ function openDetail(item, keepPhotos) {
       links.appendChild(a);
     });
 
+  $('dSum').textContent = [`開始 ${yen(item.startPrice)}`, `即決 ${yen(item.buyPrice)}`, item.yahooCondition || '状態 未選択', item.returnable ? '返品可' : '返品不可', item.category].filter(Boolean).join('　／　');
+  const review = item.status === '生成済';
+  $('reviewBar').classList.toggle('hidden', !review);
+  const fl = $('dFlags'); fl.innerHTML = '';
+  if (review) itemFlags(item).forEach(t => { const e = document.createElement('span'); e.className = 'flag'; e.textContent = '⚠ ' + t; fl.appendChild(e); });
   const note = $('dNote'); note.textContent = item.note; note.classList.toggle('hidden', !item.note);
 
   $('dNoText').classList.toggle('hidden', item.hasGenerated);
@@ -1533,11 +1751,13 @@ function saveFinal() {
   const no = STATE.current.no;
   withItem('保存しています...', () => call('apiSaveFinal', no, $('dTitle').value.trim(), $('dDesc').value), '保存しました');
 }
+function listingForm() {
+  return { yahooCondition: $('fYCond').value, category: $('fCategory').value.trim(), startPrice: $('fStart').value,
+    buyPrice: $('fBuy').value, duration: $('fDuration').value, shipDays: $('fShipDays').value, catId: $('fCatId').value.trim() };
+}
 function saveListing() {
   const no = STATE.current.no;
-  const f = { yahooCondition: $('fYCond').value, category: $('fCategory').value.trim(), startPrice: $('fStart').value,
-    buyPrice: $('fBuy').value, duration: $('fDuration').value, shipDays: $('fShipDays').value, catId: $('fCatId').value.trim() };
-  withItem('保存しています...', () => call('apiUpdateListing', no, f), '出品の項目を保存しました');
+  withItem('保存しています...', () => call('apiUpdateListing', no, listingForm()), '出品の項目を保存しました');
 }
 function generate(confirmFirst) {
   if (confirmFirst && !confirm('今の出品文（手直し・AI修正も）を消して作り直します。よろしいですか？')) return;
@@ -1598,11 +1818,14 @@ function saveInputs(regen) {
 function loadPhotos(no) {
   const th = $('dThumbs');
   th.innerHTML = '<span style="font-size:13px;color:#777">写真を読み込み中...</span>';
+  $('dBig').classList.add('hidden'); $('dBig').removeAttribute('src');
   loadRefPhotos(no);
   call('apiGetPhotos', no).then(list => {
     if (!STATE.current || STATE.current.no !== no) return;
     renderPhotos(list);
-  }).catch(e => { th.textContent = '写真を読めませんでした：' + errText(e); });
+    const next = STATE.current.status === '生成済' && nextReview(no);
+    if (next) API.apiPrefetchPhotos(next.no); // 次の商品の写真を先に読んでおく
+  }).catch(e => { if (!STATE.current || STATE.current.no !== no) return; th.textContent = '写真を読めませんでした：' + errText(e); });
 }
 function loadRefPhotos(no) {
   const th = $('dRefThumbs');
@@ -1656,18 +1879,29 @@ async function useRefAsListing(p) {
   } catch (e) { showMsg(errText(e)); }
   busy('');
 }
+/** 大きい写真を差しかえる（小さい写真を押す／大きい写真を押すと次へ） */
+function showBig(img) {
+  document.querySelectorAll('#dThumbs img').forEach(x => x.classList.toggle('on', x === img));
+  $('dBig').classList.toggle('hidden', !img);
+  if (img) $('dBig').src = img.src;
+}
+function bigStep() {
+  const l = Array.from(document.querySelectorAll('#dThumbs img')); if (!l.length) return;
+  showBig(l[(l.findIndex(x => x.classList.contains('on')) + 1) % l.length]);
+}
 function renderPhotos(list) {
-  const th = $('dThumbs'); th.innerHTML = '';
+  const th = $('dThumbs'); th.innerHTML = ''; showBig(null);
   if (!list.length) { th.innerHTML = '<span style="font-size:13px;color:#777">写真がありません</span>'; return; }
   list.forEach(p => {
     const w = document.createElement('div'); w.className = 'ph';
-    if (p.src) { const img = document.createElement('img'); img.src = p.src; img.title = p.name; w.appendChild(img); }
+    if (p.src) { const img = document.createElement('img'); img.src = p.src; img.title = p.name; img.onclick = () => showBig(img); w.appendChild(img); }
     else { const d = document.createElement('div'); d.className = 'noimg'; d.textContent = p.name; w.appendChild(d); }
     const x = document.createElement('button'); x.textContent = '✕'; x.title = '消す';
     x.onclick = () => deletePhoto(p);
     w.appendChild(x);
     th.appendChild(w);
   });
+  showBig(th.querySelector('img'));
 }
 $('addPhotos').addEventListener('change', async (ev) => {
   const files = Array.from(ev.target.files || []);

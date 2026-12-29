@@ -379,6 +379,29 @@ const ok = (label) => console.log('OK  ' + label);
     assert(injected, '注入が走った'); }
   ok('他の端末が同じ行・番号を先に使っていたら、上書きせず止める');
 
+  // 番号は撮った順：先に取った番号を使い、AI の終わる順が逆でも入れ替わらない。失敗しても「もう一度」で同じ番号
+  { const r1 = await API.apiReserveNo(), r2 = await API.apiReserveNo(), r3 = await API.apiReserveNo();
+    assert.deepStrictEqual([r2.n - r1.n, r3.n - r2.n, r2.idx > r1.idx, r3.idx > r2.idx], [1, 1, true, true], '取った順に番号と行が続く');
+    const reg = (rsv) => API.apiRegisterItem({ images: [img(1)], condition: '中古', template: '自動', startPrice: '500', buyPrice: '', rsv: rsv });
+    assert.strictEqual((await reg(r3)).no, r3.no, '後のものが先に終わっても番号はそのまま');
+    await assert.rejects(API.apiRegisterItem({ images: [], rsv: r1 }), /写真がありません/);
+    assert.strictEqual((await reg(r1)).no, r1.no, '失敗のあとも同じ番号');
+    const r4 = await API.apiReserveNo(); assert(r4.n === r3.n + 1 && r4.idx !== r2.idx, '押さえた番号・行は取らない');
+    API.apiReleaseNo(r4); API.apiReleaseNo(r2); }
+  ok('番号は撮った順（先に押さえる・やり直しても同じ番号）');
+
+  // 受付の並びは撮った順（shotAt）。送信中も一覧に出し、長く止まっているものは「送信切れ」
+  { const t = Date.now(), b = () => [new Blob(['r'], { type: 'image/jpeg' })];
+    const late = await API.apiSaveOriginals(b(), { condition: '後', shotAt: t + 5 }), early = await API.apiSaveOriginals(b(), { condition: '先', shotAt: t });
+    files[late].name = files[late].name.replace('受付中_', '送信中_');
+    let li = (await API.apiListInbox()).filter(x => [late, early].includes(x.id));
+    assert.deepStrictEqual(li.map(x => x.meta.condition + x.state), ['先待ち', '後送信中']);
+    await assert.rejects(API.apiDeleteInbox(late), /削除できません/, '送信中は消せない');
+    files[late].modifiedTime = new Date(t - 40 * 60 * 1000).toISOString();
+    assert.strictEqual((await API.apiListInbox()).find(x => x.id === late).state, '送信切れ');
+    await API.apiDeleteInbox(late); await API.apiDeleteInbox(early); assert(files[late].trashed && files[early].trashed); }
+  ok('受付は撮った順・送信中と送信切れが分かる');
+
   // ログイン切れ（401）は LOGIN として返す
   global.fetch = async (url, opts) => url.includes('sheets.googleapis') ? res(401, {}) : realFetch(url, opts);
   let called = false; API.onLoginNeeded = () => { called = true; };
