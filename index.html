@@ -1900,7 +1900,7 @@ async function makeAuctownZip() {
     }
     ZIPPED = ok.map(it => it.no);
     busy(''); renderList();
-    showMsg(`ZIP を${groups.length}個作りました（${ok.length}件）。` + (ng.length ? `\n入れられなかった商品（詳細画面で直してください）：\n${ng.join('\n')}` : ''));
+    showMsg(`ZIP を${groups.length}個作りました（${ok.length}件）。` + (ng.length ? `\n入れられなかった商品（詳細画面で直してください）：\n${ng.join('\n')}` : ''), ng.length ? 'err' : 'info');
   } catch (e) { busy(''); showMsg(errText(e)); }
 }
 async function markZippedListed() {
