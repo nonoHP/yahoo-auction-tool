@@ -430,6 +430,7 @@
   }
   // 購入ページ・カタログの写真などの「参考画像」。商品フォルダの中の「参考画像」フォルダに入れ、出品用の写真（一覧・ZIP・オークタウン）には混ぜない
   const REF_FOLDER = '参考画像';
+  const ORIGINALS_FOLDER = '控え_撮ったまま'; // 撮ったままの写真。出品には使わない
   const MAX_REF_IMAGES = 4;
   async function findRefFolder(productFolderId) {
     if (!productFolderId) return '';
@@ -886,7 +887,7 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
    */
   // ============================================================
   // 受付（スマホは撮って上げるだけ。整える・AI・登録はパソコンが開いたときにまとめて）
-  // 親フォルダの下に「受付中_日時」→ 処理を始めたら「処理中_日時」→ 登録できたら商品フォルダの中の「元の写真」
+  // 親フォルダの下に「受付中_日時」→ 処理を始めたら「処理中_日時」→ 登録できたら商品フォルダの中の「控え_撮ったまま」
   // 失敗したら「エラー_日時」。状態・メモなどはフォルダの説明欄に JSON で持つ
   // ============================================================
   const INBOX = { SEND: '送信中_', WAIT: '受付中_', WORK: '処理中_', ERR: 'エラー_' };
@@ -905,7 +906,7 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       const ext = (String(f.name || '').match(/\.[A-Za-z0-9]+$/) || ['.jpg'])[0];
-      await uploadFile(id, `元_${String(i + 1).padStart(2, '0')}${ext}`, f);
+      await uploadFile(id, `控え_${String(i + 1).padStart(2, '0')}${ext}`, f);
     }
     await gjson(`${DRIVE}/${encodeURIComponent(id)}?fields=id&supportsAllDrives=true`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: INBOX.WAIT + stamp })
@@ -1047,7 +1048,8 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
     const folderId = await createFolder(folderName(no, info), need('folderId'));
     for (let i = 0; i < payload.images.length; i++) {
       const im = payload.images[i];
-      await uploadFile(folderId, im.name || `photo_${String(i + 1).padStart(2, '0')}.jpg`, base64ToBlob(im.data, im.mime));
+      // 名前で役割が分かるように。番号を先頭にして並び順は変えない（11枚目からは出品に使わないので「予備」）
+      await uploadFile(folderId, `${String(i + 1).padStart(2, '0')}_${i < MAX_LISTING_PHOTOS ? '出品用' : '予備'}.jpg`, base64ToBlob(im.data, im.mime));
     }
 
     // 台帳に1行（A列は触らない）
@@ -1096,9 +1098,9 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
       if (e.code !== 'LOGIN') await logError(no, '台帳への書き込み', e.message);
       throw e;
     }
-    // 台帳に入ってから、先に保存しておいた元の写真を商品フォルダの中の「元の写真」へ
+    // 台帳に入ってから、先に保存しておいた元の写真を商品フォルダの中の「控え_撮ったまま」へ
     if (payload.originalsFolderId) {
-      try { await moveFolder(payload.originalsFolderId, folderId, '元の写真'); }
+      try { await moveFolder(payload.originalsFolderId, folderId, ORIGINALS_FOLDER); }
       catch (e) { if (e.code === 'LOGIN') throw e; await logError(no, '元の写真の移動', e.message); }
     }
     if (!hasText) await logError(no, '出品文作成', 'タイトルか説明文が空でした');
