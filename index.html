@@ -1455,6 +1455,7 @@ function itemFlags(it) {
   if (!it.model || it.model === '不明') f.push('型式が不明');
   if (!it.startPrice && !it.buyPrice) f.push('価格が空');
   if (!it.yahooCondition) f.push('商品の状態が未選択');
+  if (Object.assign({}, STATE.optDefaults, it.opts)['発送方法'] === 'ゆうパケットポスト') f.push('発送方法がゆうパケットポスト：まとめて出品（ZIP）には入りません');
   if (!it.catId) f.push('カテゴリが決まっていません');
   return f;
 }
@@ -1655,7 +1656,6 @@ function setDeal(d) {
 // https://auctions.yahoo.co.jp/guide/deliver/
 const SHIP = [
   { co: '日本郵便（小さい順）', key: 'ゆうパケットポストmini', yen: [160, 180], note: '専用封筒 21×17cm・厚さ約3cm・2kgまで。封筒20円〜。ポスト投函' },
-  { co: '', key: 'ゆうパケット', yen: [215, 230], note: '3辺合計60cm・長辺34cm・厚さ3cm・1kgまで。郵便局・ローソン' },
   { co: '', key: 'ゆうパケットポスト', yen: [210, 230], note: '専用箱（65円）か発送用シール（10枚75円）・厚さ約3cm・2kgまで。ポスト投函。ZIP では選べない（すぐ出品のみ）' },
   { co: '', key: 'ゆうパケットプラス', yen: [410, 440], note: '専用箱 24×17×7cm・2kgまで。箱65円' },
   { co: '', key: 'ゆうパック', size: { 60: [750, 750], 80: [850, 850], 100: [1050, 1050], 120: [1200, 1230], 140: [1400, 1480], 160: [1700, 1700], 170: [1900, 2030] }, note: '25kgまで' },
@@ -1900,7 +1900,7 @@ function saveAll() {
   return withItem('保存しています...', async () => { await saveEdits(); return call('apiGetItem', no); }, '保存しました');
 }
 /** 出品の項目を画面に出す */
-let SHIP_ON = 'ゆうパケット';
+let SHIP_ON = 'ゆうパケットポスト';
 function fillListing(item) {
   const o = Object.assign({}, STATE.optDefaults, item.opts), auc = isAuction(item);
   $('fBuy').value = item.buyPrice || (auc ? '' : item.startPrice); $('fStart').value = auc ? item.startPrice : '';
@@ -1914,7 +1914,7 @@ function fillListing(item) {
   nums('fQty', 1, 9, '個', o['個数'] || 1); nums('fEnd', 0, 23, '時', o['終了時間'] || 22); nums('fAuto', 0, 3, '回', o['自動再出品'] || 0);
   $('fNego').value = o['値下げ交渉'] === 'はい' ? 'はい' : 'いいえ'; $('fShipPay').value = o['送料負担'] || '出品者';
   $('fFrom').textContent = STATE.shipFrom.replace(/^(.{2,3})[都府県]/, '$1') || '（未設定）';
-  SHIP_ON = o['発送方法'] || 'ゆうパケット'; drawShip();
+  SHIP_ON = o['発送方法'] || 'ゆうパケットポスト'; drawShip();
 }
 /** 発送方法（1つだけ）：ふだんは文字だけ。「変える」→ 選ぶ →「決定」まで何も変わらない（押し間違い防止） */
 function drawShip() {
