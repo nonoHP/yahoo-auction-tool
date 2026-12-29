@@ -423,9 +423,10 @@ try{if(location.hostname==='nonohp.github.io'){
         <div><label class="lb" style="margin-top:0">即決価格（円）</label><input type="number" id="fBuy" oninput="listingDirty()"></div>
         <div id="startBox"><label class="lb" style="margin-top:0">開始価格（円）</label><input type="number" id="fStart" oninput="listingDirty()"></div>
       </div>
+      <div class="row" style="margin-top:6px"><span id="listInfo" style="font-size:13px;flex:1;min-width:150px"></span><button class="btn sm" id="btnList" onclick="useListPrice()"></button></div>
       <label class="fmt"><input type="checkbox" id="fAuction" onchange="setAuction(this.checked, true)">オークション形式にする（開始価格から競り合う）</label>
       <details>
-        <summary>価格をAIに提案してもらう</summary>
+        <summary>売れやすい価格をAIに提案してもらう（相場から）</summary>
         <p class="hint">「ヤフオク落札相場 ↗」を開いて、落札価格の部分をコピーして貼ると正確になります（空でも知識から推定します）。</p>
         <textarea id="marketText" rows="3" placeholder="落札相場のページの文を貼る"></textarea>
         <button class="btn wide" style="margin-top:8px" onclick="suggestPrice()">提案してもらう</button>
@@ -1459,7 +1460,7 @@ function itemFlags(it) {
   const f = [];
   if (!it.name || /不明/.test(it.name)) f.push('商品名が不明');
   if (!it.model || it.model === '不明') f.push('型式が不明');
-  if (!it.startPrice && !it.buyPrice) f.push('価格が空');
+  if (!it.startPrice && !it.buyPrice) f.push((it.opts || {})['定価の根拠'] ? '価格が空（定価が分かりませんでした）' : '価格が空');
   if (!it.yahooCondition) f.push('商品の状態が未選択');
   if (!it.catId) f.push('カテゴリが決まっていません');
   return f;
@@ -1618,7 +1619,7 @@ function updateCount() {
   c.classList.toggle('over', len > STATE.titleMax);
 }
 function onEdit() { STATE.dirty = true; updateCount(); $('btnSave').classList.remove('hidden'); }
-function listingDirty() { STATE.listingDirty = true; $('btnSaveListing').classList.remove('hidden'); }
+function listingDirty() { STATE.listingDirty = true; drawList(); $('btnSaveListing').classList.remove('hidden'); }
 
 function copyField(id, label) {
   const ta = $(id);
@@ -1879,6 +1880,29 @@ function copyText(text) {
   ta.remove();
   if (ok) toast('まとめてコピーしました'); else if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast('まとめてコピーしました'), () => toast('コピーできませんでした'));
 }
+/** 定価の表示とボタン。定価が分かっていれば入れるだけ、なければ調べる */
+function drawList() {
+  const o = (STATE.current && STATE.current.opts) || {}, v = Number(o['定価']) || 0;
+  $('listInfo').textContent = v ? `定価 ${yen(v)}（根拠：${o['定価の根拠'] || 'AIの知識'}。AIが調べた額なので、確かめてください）`
+    : o['定価の根拠'] ? `定価は分かりませんでした（${o['定価の根拠']}）` : '定価はまだ調べていません';
+  $('btnList').textContent = v ? (Number($('fBuy').value) === v ? '定価を調べ直す' : '定価を入れる') : '定価を調べる';
+}
+async function useListPrice() {
+  const no = STATE.current.no, o = STATE.current.opts || (STATE.current.opts = {}), v = Number(o['定価']) || 0;
+  if (v && Number($('fBuy').value) !== v) { $('fBuy').value = v; listingDirty(); drawList(); return; }
+  busy('定価を調べています...');
+  try {
+    const typed = siteUrls($('refUrl').value); if (typed.length) { await saveSites(no, siteUrls(STATE.current.addUrl).concat(typed)); $('refUrl').value = ''; }
+    const p = await call('apiFindListPrice', no);
+    if (STATE.current && STATE.current.no === no) {
+      STATE.current.opts['定価'] = String(p.price); STATE.current.opts['定価の根拠'] = p.note;
+      if (p.price !== '') { $('fBuy').value = p.price; listingDirty(); }
+      drawList(); toast(p.price !== '' ? `定価 ${yen(p.price)} を入れました` : '定価は分かりませんでした。参考サイトのURLを入れると分かることがあります');
+      if (p.siteNote) showMsg(p.siteNote);
+    }
+  } catch (e) { showMsg(errText(e)); }
+  busy('');
+}
 async function suggestPrice() {
   const no = STATE.current.no;
   busy('AIが価格を考えています...');
@@ -1910,6 +1934,7 @@ function fillListing(item) {
   const o = Object.assign({}, STATE.optDefaults, item.opts), auc = isAuction(item);
   $('fBuy').value = item.buyPrice || (auc ? '' : item.startPrice); $('fStart').value = auc ? item.startPrice : '';
   $('fAuction').checked = auc; setAuction(auc);
+  drawList();
   $('fDuration').value = item.duration; $('fReturn').value = item.returnable ? '1' : '';
   const nums = (id, from, to, unit, v) => {
     const el = $(id); el.innerHTML = '';

@@ -546,7 +546,7 @@ A. 写真から「商品名」「型式」「メーカー」「年式」を特�
 B. 型式をもとに、Web知識と写真から仕様を「・項目：値」の箇条書きにする（spec。挨拶・前置きは禁止）。
 C. ${smart ? 'スマホ・タブレットなので' : '種類がスマホ・タブレットなら'}、写真からIMEI、ネットワーク利用制限、容量、バッテリーの状態を読み取り、箇条書きで smartphone に入れる${smart ? '' : '（それ以外は空欄）'}。
 D. 下の決まりで、タイトル・説明文・ヤフオクの状態・カテゴリを作る。「◆商品情報」にはAで読み取った商品名・型式・メーカーを入れる。
-E. ${o.needPrice ? '即決価格（buyPrice）だけを提案する。競り合いはせず、この金額で売り切る。相場の中央値あたりで、早く売れる金額にする。10円単位の整数。startPrice は空欄。' : '価格は決まっているので startPrice・buyPrice は空欄。'}
+E. ${LIST_PRICE_RULE}
 
 # 基本情報
 - 管理番号: ${o.no}
@@ -562,7 +562,7 @@ ${tplBlock}
 ${listingRules({ no: o.no, s: s, returnable: o.returnable, name: '（Aの商品名）', model: '（Aの型式）', maker: '（Aのメーカー）',
       tplRules: ' - 上の「商品の種類」で選んだ種類の決まりに従う\n', otherText: s.other + '\n（選んだ種類に「④その他事項の最後に足す」があれば、ここに足す）' })}
 # 出力形式 (JSONのみ)
-{"productName": "...", "model": "...", "manufacturer": "...", "year": "...", "type": "種類の名前", "spec": "・項目：値 の箇条書き", "smartphone": "", "imei": "", "title": "...", "description": "...", "yahooCondition": "6つのうち1つ", "category": "ヤフオクのカテゴリ（一番下の階層まで）", "startPrice": 数字か空欄, "buyPrice": 数字か空欄}
+{"productName": "...", "model": "...", "manufacturer": "...", "year": "...", "type": "種類の名前", "spec": "・項目：値 の箇条書き", "smartphone": "", "imei": "", "title": "...", "description": "...", "yahooCondition": "6つのうち1つ", "category": "ヤフオクのカテゴリ（一番下の階層まで）", "listPrice": 数字か空欄, "listPriceNote": "定価の根拠"}
 `;
     const r = await callGemini(imageParts(prompt, images), true);
     if (!r || !r.productName) throw new Error('商品名を読み取れませんでした');
@@ -572,7 +572,7 @@ ${listingRules({ no: o.no, s: s, returnable: o.returnable, name: '（Aの商品�
   /** 追加URLの中身（ブラウザからは他のサイトを読めないので、Gemini の URL 読み込みに任せる） */
   async function readUrlSpec(url) {
     try {
-      return await callGemini([{ text: `次のURLのページを読み、商品の仕様・特徴を「・項目：値」の箇条書きで抜き出してください。前置きは禁止。\n${url}` }], false, { tools: [{ url_context: {} }] });
+      return await callGemini([{ text: `次のURLのページを読み、商品の仕様・特徴を「・項目：値」の箇条書きで抜き出してください。定価（メーカー希望小売価格）や新品の販売価格が書かれていれば「・定価：」「・販売価格：」として必ず入れてください。前置きは禁止。\n${url}` }], false, { tools: [{ url_context: {} }] });
     } catch (e) {
       return `${URL_NG}${e.message})`;
     }
@@ -602,6 +602,37 @@ ${listingRules({ no: o.no, s: s, returnable: o.returnable, name: '（Aの商品�
   function templateRules(tpl) {
     return `${tpl.specItems ? ` - 「◆仕様」には次の項目を分かる範囲で必ず入れる：${tpl.specItems}\n` : ''}${tpl.condItems ? ` - 「◆商品状態」には次の項目に触れる。手入力情報に書かれていない項目は、動作確認・通電・IMEI・ネットワーク利用制限のように買い手が必ず知りたいものだけ「未確認」と書き、それ以外は書かない。推測では書かない：${tpl.condItems}\n` : ''}`;
   }
+  // 即決価格の標準は定価。分からないものを想像で埋めない
+  const LIST_PRICE_RULE = `この商品の定価を listPrice に入れる（税込・円・整数だけ）。
+ - 定価＝メーカー希望小売価格。なければ、発売時の公式価格か、新品の通常価格。中古の相場は書かない。
+ - 根拠の優先順：写真の値札・箱の表示 ＞ 参考サイト・追加URLの記載 ＞ あなたが確かに知っている発売時の価格。
+ - 型式を特定できない、オープン価格で分からない、確信がない場合は listPrice を空欄にする。似た商品の価格や想像で埋めない。
+ - listPriceNote に根拠を20文字ほどで書く（例：箱の表示、参考サイトの記載、2011年発売時の価格）。空欄にしたときは、分からない理由を書く。`;
+  /** AI の返事から定価を取り出す */
+  function listPriceOf(j) {
+    const v = Number(toNum(j && j.listPrice)) || 0;
+    return { price: v > 0 ? Math.round(v) : '', note: String((j && j.listPriceNote) || '').replace(/\s+/g, ' ').slice(0, 60) };
+  }
+  /** 定価を調べ直す（写真・参考サイト・商品名と型式から）。台帳の「出品の設定」に残して返す。即決価格は画面で入れる */
+  async function apiFindListPrice(no) {
+    const row = await findRowByNo(no), r = await readRow(row), folderId = await getFolderIdForNo(no, r);
+    const sites = await readSites(r[COL.ADD_URL - 1]), rf = await findRefFolder(folderId);
+    const refs = rf ? await getImagesFromFolder(rf, 4) : [], own = folderId ? await getImagesFromFolder(folderId, 6) : [];
+    const j = await callGemini(imageParts(`次の商品の定価を調べてください。
+- 商品: ${r[COL.NAME - 1]}（型式: ${r[COL.MODEL - 1]}、メーカー: ${r[COL.MAKER - 1]}、年式: ${r[COL.YEAR - 1]}）
+- 仕様: ${String(r[COL.SPEC - 1] || '').slice(0, 1500)}
+- 参考サイトの情報: ${sites.spec || 'なし'}
+- 添付画像: 商品の写真と、参考サイトの画像
+
+# 決まり
+${LIST_PRICE_RULE}
+
+JSONのみで出力: {"listPrice": 数字か空欄, "listPriceNote": "根拠"}`, refs.concat(own)), true);
+    const p = listPriceOf(j);
+    await setCells(row, { [COL.OPT]: await optsText(Object.assign(parseOpts(r[COL.OPT - 1]), { '定価': p.price, '定価の根拠': p.note })), [COL.UPDATED]: nowText() });
+    return Object.assign(p, { siteNote: sites.note });
+  }
+
   /** タイトルを上限の文字数に収める。超えていれば AI で縮め、それでも超えたら★の後ろの要素から外す */
   async function fitTitle(title, max) {
     const clean = t => String(t || '').replace(/\s*\n\s*/g, '').trim(), len = t => [...t].length;
@@ -656,6 +687,7 @@ ${cur}
 
 3. **商品説明文**:
  - 以下のテンプレート構成（見出し・番号・◆・箇条書き）は一字一句変えず、厳守してください。主観的な表現は避け、客観的な事実を中心に記述してください。
+ - 価格（定価・販売価格・相場）は、タイトルにも説明文にも書かない。
  - 文章は、人が書いたように短く自然な「です・ます」で。次のような定型句は使わない：「ぜひ」「お探しの方に最適」「ご検討ください」「安心してご利用いただけます」「高品質」「おすすめです」。大げさな褒め言葉・宣伝文句も書かない。
  - 「◆仕様」は、調べて分かった仕様（既存仕様情報・追加URLの情報）を省略せず、分かった項目はすべて箇条書きで書く。項目数を絞らない。分からない項目は書かず、推測で補わない。
 ${o.tplRules}
@@ -742,7 +774,7 @@ ${o.no}
 添付した${refImages.length}枚の画像は、購入ページ・メーカー・カタログなどの「参考画像」です。この商品の現物の写真ではありません。
 - 使ってよいこと：商品名・型式・メーカー・仕様・付属品の標準構成（画像や箱の文字、スペック表）を確かめて、「◆商品情報」「◆仕様」を正確にすること。
 - 使ってはいけないこと：状態・傷・汚れ・使用感・動作確認・実際に付属しているかどうかの根拠にすること。これらは「手入力状態・情報」に書かれたことだけで書く。
-- 画像の価格・宣伝文句・販売店名・レビューは、出品文に書かない。
+- 画像の価格・宣伝文句・販売店名・レビューは、出品文に書かない（価格は listPrice を決めるためだけに使う）。
 ` : '';
 
     // 商品名・型式・メーカーが分からないままの商品は、参考画像・参考サイトから特定し直して、台帳にも入れる
@@ -772,8 +804,10 @@ ${refNote}${findNote}
 1. **IMEI抽出**: スマホ解析情報にIMEIがあれば、数字のみを抽出して出力してください（複数あれば改行区切り）。なければ空欄。
 
 ${listingRules({ no: no, s: s, returnable: isReturnable, name: known(productName, '商品名'), model: known(model, '型式'), maker: known(maker, 'メーカー'), tplRules: templateRules(tpl), otherText: otherText })}
+6. **定価**: ${LIST_PRICE_RULE}
+
 # 出力形式 (JSONのみ)
-{"imei": "抽出したIMEI", "title": "作成したタイトル", "description": "作成した商品説明文", "yahooCondition": "6つのうち1つ", "category": "大分類 > 中分類 > 小分類"${missing.map(m => `, "${m[1]}": "特定した${m[2]}か空欄"`).join('')}}
+{"imei": "抽出したIMEI", "title": "作成したタイトル", "description": "作成した商品説明文", "yahooCondition": "6つのうち1つ", "category": "大分類 > 中分類 > 小分類", "listPrice": 数字か空欄, "listPriceNote": "定価の根拠"${missing.map(m => `, "${m[1]}": "特定した${m[2]}か空欄"`).join('')}}
 `;
     const result = await callGemini(refImages.length ? imageParts(prompt, refImages) : [{ text: prompt }], true);
     if (!result.title || !result.description) throw new Error('タイトルか説明文が空でした');
@@ -790,6 +824,12 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: known(productName
     const status = r[COL.STATUS - 1];
     if (!status || status === STATUS.ANALYZED || status === STATUS.ERROR) cells[COL.STATUS] = STATUS.GENERATED;
     if (status === STATUS.ERROR || urlNote || /^参考サイトのURL/.test(String(r[COL.NOTE - 1]))) cells[COL.NOTE] = urlNote;
+    // 定価が分かったら入れ直す。即決価格は、空か、前に入れた定価のままのときだけ変える（自分で決めた額は変えない）
+    const list = listPriceOf(result), opts = parseOpts(r[COL.OPT - 1]), buyNow = toNum(r[COL.BUY_PRICE - 1]);
+    if (list.price !== '') {
+      cells[COL.OPT] = await optsText(Object.assign({}, opts, { '定価': list.price, '定価の根拠': list.note }));
+      if (opts['販売形式'] !== 'オークション' && (buyNow === '' || Number(buyNow) === Number(opts['定価']))) cells[COL.BUY_PRICE] = list.price;
+    }
     missing.forEach(m => { const v = String(result[m[1]] || '').trim(); if (v && !unknown(v)) cells[m[0]] = v; });
     await setCells(row, cells);
   }
@@ -1059,7 +1099,6 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: known(productName
     const chosen = payload.template && payload.template !== '自動' && templateNames.indexOf(payload.template) >= 0 ? payload.template : '';
     const condition = [payload.condition, payload.memo].filter(Boolean).join('\n');
     const returnable = !!payload.returnable || s.defaultReturn;
-    const needPrice = !toNum(payload.startPrice) && !toNum(payload.buyPrice);
 
     // 番号と行。整理では撮影順に先に取ってある（apiReserveNo）。なければここで取る。説明文の⑤管理番号に使うので AI より先に決める
     if (!holder.rsv) holder.rsv = await reserveNo();
@@ -1072,7 +1111,7 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: known(productName
       const sites = await readSites(payload.addUrl); urlNote = sites.note;
       const additionalSpec = sites.spec;
       ai = await analyzeAndWrite(payload.images.slice(0, MAX_IMAGES), { no: no, condition: condition, returnable: returnable,
-        smartphone: !!payload.smartphone, template: chosen, additionalSpec: additionalSpec, needPrice: needPrice });
+        smartphone: !!payload.smartphone, template: chosen, additionalSpec: additionalSpec });
     } catch (e) {
       if (e.code === 'LOGIN') throw e;
       await logError('', '新規登録・解析', e.message);
@@ -1120,12 +1159,13 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: known(productName
     rowData[COL.FOLDER_ID - 1] = folderId;
     rowData[COL.UPDATED - 1] = nowText();
     rowData[COL.Y_COND - 1] = YAHOO_CONDITIONS.indexOf(ai.yahooCondition) >= 0 ? ai.yahooCondition : '';
-    if (toNum(payload.startPrice)) rowData[COL.OPT - 1] = '販売形式=オークション';
+    const list = listPriceOf(ai);
+    rowData[COL.OPT - 1] = await optsText({ '販売形式': toNum(payload.startPrice) ? 'オークション' : '', '定価': list.price, '定価の根拠': list.note });
     const cat = await resolveCategory(ai.category, ai.productName);
     rowData[COL.CATEGORY - 1] = cat ? cat.path : String(ai.category || '');
     rowData[COL.CAT_ID - 1] = cat ? cat.id : '';
     rowData[COL.START_PRICE - 1] = toNum(payload.startPrice); // 空＝即決のみ
-    rowData[COL.BUY_PRICE - 1] = toNum(payload.buyPrice) || (needPrice ? toNum(ai.buyPrice) : '');
+    rowData[COL.BUY_PRICE - 1] = toNum(payload.buyPrice) || (toNum(payload.startPrice) ? '' : list.price); // 標準は定価
     rowData[COL.DURATION - 1] = toNum(s.defaultDuration);
     rowData[COL.SHIP_DAYS - 1] = s.defaultShipDays;
     rowData[COL.TEMPLATE - 1] = template;
@@ -1559,8 +1599,8 @@ JSONのみで出力: {"startPrice": 数字か空欄, "buyPrice": 数字, "reason
     'ゆうパケット', 'ゆうパック', 'ゆうパケットポストmini', 'ゆうパケットプラス', '発送までの日数', '受け取り後決済サービス', '海外発送'];
   const AUCTOWN_ALIAS = { 'yahoo!簡単決済': 'Yahoo!かんたん決済', 'Yahoo!簡単決済': 'Yahoo!かんたん決済', '悪い評価の割合で制限': '悪い評価の割合での制限' };
   // 商品ごとに変えられる出品の項目（CSV の列名）。変えたものだけ「出品の設定」列に残し、ほかは共通の設定に従う
-  // 販売形式＝オークション（印がなければ即決のみ）、カテゴリ固定＝自分で選んだ（文を直しても変えない）は、このツールだけの印で CSV には出ない
-  const OPT_KEYS = ['販売形式', 'カテゴリ固定', '個数', '終了時間', '値下げ交渉', '自動再出品', '送料負担', '発送方法'];
+  // 販売形式＝オークション（印がなければ即決のみ）、定価＝調べた定価と根拠、カテゴリ固定＝自分で選んだ（文を直しても変えない）は、このツールだけの印で CSV には出ない
+  const OPT_KEYS = ['販売形式', 'カテゴリ固定', '定価', '定価の根拠', '個数', '終了時間', '値下げ交渉', '自動再出品', '送料負担', '発送方法'];
   // 発送方法は1つだけ選ぶ。CSV では、この列のうち選んだものだけ「はい」にする
   // ゆうパケットポストは「ゆうパケット」の列で出す（オークタウンの登録画面の項目名が「ゆうパケット・ゆうパケットポスト」。ヤフオクも、出品時はゆうパケットを選び、発送のときに郵便ポストを選ぶ。12/29 確認）
   // 画面で選べるのは「ゆうパケットポスト」だけにし、「ゆうパケット」は出さない
@@ -1732,7 +1772,7 @@ JSONのみで出力: {"category": "大分類 > … > 一番下"}` }], true);
     unlocked,
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, loginLeft: loginLeft, setupSheets: setupSheets, onLoginNeeded: null,
     apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiListInbox, apiClaimInbox, apiInboxFiles, apiInboxError, apiInboxRetry, apiDeleteInbox, apiReserveNo, apiReleaseNo, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal, apiSetAddUrl,
-    apiMarkListed, apiApprove, apiMarkOldListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiPrefetchPhotos, apiSavePhotoOrder, apiFitTitle, apiAddPhotos, apiGetRefPhotos, apiAddRefPhotos, apiDeleteRefPhoto, apiUseRefAsListing, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
+    apiMarkListed, apiApprove, apiMarkOldListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiFindListPrice, apiGetPhotos, apiPrefetchPhotos, apiSavePhotoOrder, apiFitTitle, apiAddPhotos, apiGetRefPhotos, apiAddRefPhotos, apiDeleteRefPhoto, apiUseRefAsListing, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
     getSettings, auctownProblems, buildAuctownCsv, loadCategories, matchCategory, resolveCategory, apiRefreshCategory, apiFillCategoryId,
     _test: { cutTitle, colL, toNum, yen, folderName, parseJsonLoose, addHistoryText, isTrue }
   };

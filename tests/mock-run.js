@@ -67,6 +67,7 @@ function driveQuery(qs) {
 const geminiCalls = [];
 const seenPrompts = [];
 let expectUrlInfo = true;
+let listAns = 2480; // AI が答える定価
 let findName = false, urlNg = false;
 let longTitle = '', shortTitles = []; // タイトルが長すぎるときの試験用
 function geminiAnswer(body) {
@@ -82,20 +83,21 @@ function geminiAnswer(body) {
     return JSON.stringify({ productName: 'ポータブル/モニター', model: 'PM-15', manufacturer: 'テック', year: '2024', type: '家電・PC周辺',
       spec: '・画面：15.6インチ\n・端子：USB-C', smartphone: '', imei: '',
       title: '【未使用】テック★ポータブルモニター★PM-15\n★15.6インチ', description: '【本商品について】\nテスト', yahooCondition: '未使用',
-      category: '家電 > モニター > 15インチ', startPrice: 1280, buyPrice: 2480 });
+      category: '家電 > モニター > 15インチ', listPrice: listAns, listPriceNote: '箱の表示' });
   }
   if (text.includes('「商品名」「型式」')) return JSON.stringify({ productName: 'ポータブル/モニター', model: 'PM-15', manufacturer: 'テック', year: '2024', type: '家電・PC周辺' });
   if (text.includes('の仕様をWeb知識')) return '・画面：15.6インチ\n・端子：USB-C';
   if (text.includes('URLのページを読み')) return '・重さ：700g';
+  if (text.includes('次の商品の定価を調べて')) return JSON.stringify({ listPrice: listAns, listPriceNote: listAns ? '参考サイトの記載' : 'オープン価格' });
   if (text.includes('# カテゴリの候補')) return JSON.stringify({ n: 0 });
   if (text.includes('上限を超えています')) return JSON.stringify({ title: shortTitles.shift() || '' });
   if (text.includes('修正指示が入りました') && longTitle) return JSON.stringify({ title: longTitle, description: '直した説明' });
   if (text.includes('修正指示が入りました')) return JSON.stringify({ title: '【美品】テック★モニター★PM-15', description: '直した説明' });
   if (text.includes('タイトルと商品説明文を作成')) {
     if (expectUrlInfo) assert(text.includes('・重さ：700g'), '追加URLの情報がプロンプトに入っていない');
-    assert(text.includes(expectUrlInfo ? '通電・動作確認の範囲' : 'レンズのカビ'), '型の「状態に必ず書く項目」が入っていない');
+    assert(text.includes(text.includes('（説明文の型）: カメラ') ? 'レンズのカビ' : '通電・動作確認の範囲'), '型の「状態に必ず書く項目」が入っていない');
     if (findName && text.includes('# 先に特定すること')) return JSON.stringify({ productName: '見つけた品', model: 'ZZ-1', title: '【未使用】見つけた品★ZZ-1', description: '説明' });
-    return JSON.stringify({ imei: '', title: '【未使用】テック★ポータブルモニター★PM-15\n★15.6インチ', description: '【本商品について】\nテスト', yahooCondition: '未使用', category: '家電 > モニター > 15インチ' });
+    return JSON.stringify({ imei: '', title: '【未使用】テック★ポータブルモニター★PM-15\n★15.6インチ', description: '【本商品について】\nテスト', yahooCondition: '未使用', category: '家電 > モニター > 15インチ', listPrice: listAns, listPriceNote: '発売時の価格' });
   }
   throw new Error('想定外のプロンプト: ' + text.slice(0, 80));
 }
@@ -417,7 +419,7 @@ const ok = (label) => console.log('OK  ' + label);
   // 即決のみ・出品の項目
   { const no = 'G0002', s = await API.getSettings(), base = { yahooCondition: '未使用', category: 'カテ', catId: '123', duration: '7', shipDays: '1～2日' };
     let x = await API.apiUpdateListing(no, { ...base, startPrice: '', buyPrice: '5000', returnable: false, opts: { '個数': '2', '終了時間': '22', '値下げ交渉': 'はい', '発送方法': 'ネコポス', '関係ない列': 'x' } });
-    assert.deepStrictEqual([x.startPrice, x.buyPrice, x.returnable], ['', '5000', false]); assert.deepStrictEqual(x.opts, { '個数': '2', '値下げ交渉': 'はい', '発送方法': 'ネコポス' }, '共通の設定と違うものだけ残す');
+    assert.deepStrictEqual([x.startPrice, x.buyPrice, x.returnable], ['', '5000', false]); assert.deepStrictEqual(Object.fromEntries(Object.entries(x.opts).filter(([k]) => !k.startsWith('定価'))), { '個数': '2', '値下げ交渉': 'はい', '発送方法': 'ネコポス' }, '共通の設定と違うものだけ残す');
     assert.strictEqual((await API.apiListItems()).find(i => i.no === no).buyPrice, '5000');
     const cell = (it, k) => { const [h, v] = API.buildAuctownCsv([{ ...it, desc: 'x', photos: [] }], s).split('\r\n').map(l => l.split(',')); return v[h.indexOf(k)]; };
     assert.deepStrictEqual(['開始価格', '即決価格', '個数', '値下げ交渉', 'ゆうパック', 'ゆうパケット', 'ネコポス', '終了時間', '返品の可否'].map(k => cell(x, k)), ['5000', '5000', '2', 'はい', 'いいえ', 'いいえ', 'はい', '22', '返品不可'], '即決のみ＝同じ金額');
@@ -460,6 +462,18 @@ const ok = (label) => console.log('OK  ' + label);
     x = await API.apiUpdateListing('G0002', { category: x.category, catId: x.catId, buyPrice: '500', opts: { '個数': '1' } }); assert.strictEqual(x.opts['カテゴリ固定'], 'はい', '別の項目を保存しても印は残る');
     global.fetch = f0; sh[i] = keep; }
   ok('カテゴリを裏で決める・文に合わせて直す・自分で選んだものは守る');
+
+  // 即決価格の標準は定価。分からなければ空。自分で決めた額は、作り直しても変えない
+  { const reg = () => API.apiRegisterItem({ images: [img(1)], condition: '中古', template: '自動', startPrice: '', buyPrice: '' });
+    listAns = 5980; let x = await reg(); assert.deepStrictEqual([x.buyPrice, x.startPrice, x.opts['定価'], x.opts['定価の根拠']], ['5980', '', '5980', '箱の表示']);
+    listAns = ''; const y = await reg(); assert.deepStrictEqual([y.buyPrice, y.opts['定価'] || ''], ['', ''], '分からなければ空');
+    listAns = '6,500'; x = await API.apiGenerate(x.no); assert.deepStrictEqual([x.buyPrice, x.opts['定価']], ['6500', '6500'], '定価のままなら入れ直す');
+    await API.apiUpdateListing(x.no, { buyPrice: '3000', opts: { '個数': '1' } }); listAns = 7000; x = await API.apiGenerate(x.no);
+    assert.deepStrictEqual([x.buyPrice, x.opts['定価']], ['3000', '7000'], '自分で決めた額は変えない');
+    listAns = ''; x = await API.apiGenerate(x.no); assert.strictEqual(x.opts['定価'], '7000', '分からなかったら前の定価を残す');
+    listAns = 8800; const p = await API.apiFindListPrice(y.no); assert.deepStrictEqual([p.price, p.note], [8800, '参考サイトの記載']); assert.strictEqual((await API.apiGetItem(y.no)).opts['定価'], '8800');
+    assert(seenPrompts.some(t => t.includes('想像で埋めない')), '想像で埋めない決まりを渡す'); listAns = 2480; }
+  ok('即決価格の標準は定価（分からなければ空・自分で決めた額は守る）');
 
   // 商品名が不明のとき、参考サイトから特定して台帳に入れる。URLを読めなければ知らせる
   { const sh = sheets['2026'], row = sh.find(x => x && x[1] === 'G0002'), keep = row.slice(); row[2] = '不明'; row[3] = '不明';
