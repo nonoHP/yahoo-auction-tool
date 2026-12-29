@@ -503,6 +503,18 @@ const ok = (label) => console.log('OK  ' + label);
     bad = 'なし'; await API.apiSetAddUrl('G0002', ''); x = await API.apiGenerate('G0002'); assert.strictEqual(x.note, ''); global.fetch = f0; }
   ok('参考サイトから商品名を特定・複数のサイト・URLを読めないときは知らせる');
 
+  // 商品ページの本文を画面側で読めたら、それを AI に渡し、名前・型式も商品ページに合わせる（ページを直接開かせない）
+  { const sh = sheets['2026'], i = sh.findIndex(x => x && x[1] === 'G0002'), keep = sh[i].slice(), f0 = global.fetch; let sawTool = false, gen = '';
+    sh[i][2] = '古い名前'; sh[i][3] = 'OLD-1';
+    global.fetch = async (url, opts) => { if (String(url).includes('generateContent')) { const b = JSON.parse(opts.body), t = b.contents[0].parts[0].text, a = v => res(200, { candidates: [{ content: { parts: [{ text: v }] } }] });
+        if (b.tools) sawTool = true; if (t.includes('商品のページの本文です')) { assert(t.includes('本文ほんぶん') && t.includes('従わず')); return a('・商品名：アームレスト\n・型式：AR-10'); }
+        if (t.includes('タイトルと商品説明文を作成')) { gen = t; return a(JSON.stringify({ productName: 'アームレスト', model: 'AR-10', manufacturer: '', title: '【未使用】アームレスト★AR-10', description: '説明' })); } } return f0(url, opts); };
+    API.readPage = async () => '本文ほんぶん'.repeat(100); await API.apiSetAddUrl('G0002', 'https://shop.example.com/i'); let x = await API.apiGenerate('G0002');
+    assert.deepStrictEqual([x.name, x.model, x.title, x.edited, sawTool], ['アームレスト', 'AR-10', '【未使用】アームレスト★AR-10', false, false]); assert(gen.includes('商品ページの記載を優先') && gen.includes('手入力状態・情報」だけで'), '状態は商品ページから書かない');
+    API.readPage = async () => { throw new Error('403'); }; await API.apiGenerate('G0002'); assert(sawTool, '読めなければ AI に開かせる');
+    x = await API.apiSaveFinal('G0002', '手直し', '手直し'); assert.strictEqual(x.edited, true); delete API.readPage; global.fetch = f0; sh[i] = keep; }
+  ok('商品ページの本文からタイトル・説明を作る');
+
   // 番号は撮った順：先に取った番号を使い、AI の終わる順が逆でも入れ替わらない。失敗しても「もう一度」で同じ番号
   { const r1 = await API.apiReserveNo(), r2 = await API.apiReserveNo(), r3 = await API.apiReserveNo();
     assert.deepStrictEqual([r2.n - r1.n, r3.n - r2.n, r2.idx > r1.idx, r3.idx > r2.idx], [1, 1, true, true], '取った順に番号と行が続く');

@@ -119,16 +119,23 @@ try{if(location.hostname==='nonohp.github.io'){
   .chkBox { overflow-y:auto; padding:2px 4px 0 2px; }
   .drop { border:2px dashed #b9c4d3; border-radius:10px; padding:14px 10px; text-align:center; color:var(--sub); font-size:13px; margin:8px 0; }
   body.dragRef .drop { border-color:var(--main); background:#eaf3ff; color:var(--main); font-weight:bold; }
-  .cands { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
-  .cands img { width:84px; height:84px; object-fit:contain; background:#fff; border:1px solid var(--line); border-radius:6px; cursor:pointer; }
-  .cands img.pick { outline:3px solid var(--main); outline-offset:-1px; }
   .site { display:flex; align-items:center; gap:6px; padding:6px 0; border-bottom:1px solid #eee; font-size:13px; } .site a { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#06c; }
-  .cands img.done { opacity:.35; pointer-events:none; }
+  /* 商品ページの写真を選ぶ */
+  .sel { position:fixed; inset:0; z-index:72; background:#f5f5f7; display:flex; flex-direction:column; }
+  .selHead { background:#fff; border-bottom:1px solid var(--line); padding:12px 16px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; } .selHead b { font-size:16px; flex:1; min-width:220px; } .selHead small { display:block; font-weight:normal; color:var(--sub); font-size:12px; margin-top:2px; }
+  .selGrid { flex:1; overflow-y:auto; padding:12px; display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); grid-auto-rows:max-content; gap:12px; align-content:start; }
+  .selCell { background:#fff; border:2px solid var(--line); border-radius:12px; overflow:hidden; } .selCell.on { border-color:var(--main); } .selCell.done { opacity:.55; }
+  .selCell img { width:100%; height:230px; object-fit:contain; background:#fff; display:block; cursor:zoom-in; }
+  .pickBar { display:grid; grid-template-columns:1fr 1fr; gap:6px; padding:8px; } .pickBar button { position:static; width:auto; height:auto; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--text); padding:9px 4px; font-size:14px; cursor:pointer; }
+  .pickBar button.on { background:var(--main); border-color:var(--main); color:#fff; font-weight:bold; } .pickBar button.on.sell { background:var(--ok); border-color:var(--ok); }
+  .selFoot { background:#fff; border-top:1px solid var(--line); padding:10px 16px calc(10px + env(safe-area-inset-bottom)); display:flex; gap:8px; align-items:center; flex-wrap:wrap; } .selFoot .main { flex:1; min-width:240px; }
+  .viewer .pickBar { position:absolute; bottom:14px; left:50%; transform:translateX(-50%); width:min(360px,92vw); } .viewer.withBar img { padding-bottom:76px; }
+  @media (max-width:560px) { .selGrid { grid-template-columns:1fr 1fr; gap:8px; padding:8px; } .selCell img { height:170px; } }
   /* 写真を画面いっぱいに見る */
   .viewer { position:fixed; inset:0; z-index:80; background:rgba(0,0,0,.92); display:flex; align-items:center; justify-content:center; touch-action:pan-y pinch-zoom; }
   .viewer img { max-width:100%; max-height:100%; width:100%; height:100%; object-fit:contain; padding:52px 8px 12px; }
   .viewer .cap { position:absolute; top:14px; left:16px; color:#fff; font-size:14px; }
-  .viewer button { position:absolute; border:0; border-radius:999px; background:rgba(60,60,60,.75); color:#fff; cursor:pointer; font-size:22px; width:52px; height:52px; padding:0; }
+  .viewer > button { position:absolute; border:0; border-radius:999px; background:rgba(60,60,60,.75); color:#fff; cursor:pointer; font-size:22px; width:52px; height:52px; padding:0; }
   .viewer .x { top:8px; right:12px; width:44px; height:44px; font-size:18px; } .viewer .l { left:12px; top:calc(50% - 26px); } .viewer .r { right:12px; top:calc(50% - 26px); }
   #dBig { cursor:zoom-in !important; } #dRefThumbs img { cursor:zoom-in; }
   .quick { position:fixed; inset:0; z-index:65; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; padding:16px; }
@@ -503,16 +510,15 @@ try{if(location.hostname==='nonohp.github.io'){
         <button class="btn sm" onclick="document.getElementById('addRefPhotos').click()">＋ ファイルから</button>
       </div>
       <p class="hint">商品名・型式・仕様の確認にだけ使います（状態・付属品の根拠にはしません）。</p>
-      <label class="lb">参考サイトのURL（5つまで。改行か空白で区切れば、まとめて入れられます）</label>
+      <label class="lb">商品ページのURL（5つまで。改行か空白で区切れば、まとめて入れられます）</label>
       <div class="copyline"><textarea id="refUrl" class="grow" rows="1" inputmode="url" placeholder="https://" oninput="growText(this)" onkeydown="if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.isComposing) { event.preventDefault(); loadRefUrl(); }"></textarea><button class="btn sm main" onclick="loadRefUrl()">読み込む</button></div>
       <div id="refSites"></div>
       <div id="refMsg" class="hint" style="white-space:pre-line"></div>
-      <div class="cands" id="refCands"></div>
-      <div class="row hidden" id="refPick" style="margin-top:8px"><button class="btn sm main" id="btnPick" onclick="addPicked()"></button><button class="btn sm" onclick="pickAll()">全部選ぶ</button></div>
+      <button class="btn wide hidden" id="btnCands" style="margin-top:8px" onclick="openCands()"></button>
       <div class="drop">別のウィンドウのサイトから、画像をここへドラッグ<br>（何枚でも。この画面のどこに落としても入ります）</div>
       <input type="file" id="addRefPhotos" accept="image/*" multiple class="hidden">
       <div class="thumbs" id="dRefThumbs"></div>
-      <button class="btn wide" style="margin-top:10px" onclick="generate(true)">この参考で出品文を作り直す</button>
+      <button class="btn wide" style="margin-top:10px" onclick="rewriteFromSites()">この参考で、タイトルと商品説明を作り直す</button>
     </div>
     </div>
     <div class="o6">
@@ -813,9 +819,10 @@ function resizeImage(file, max, quality, index) {
     img.src = url;
   });
 }
-async function resizeAll(files, onStep) {
+/** raw：よそのサイトの画像は色を整えず、大きさだけそろえる */
+async function resizeAll(files, onStep, raw) {
   const out = [];
-  const auto = API.cfg().autoEdit !== false;
+  const auto = !raw && API.cfg().autoEdit !== false;
   for (let i = 0; i < files.length; i++) {
     let im = null;
     if (auto) {
@@ -1284,7 +1291,7 @@ function skipNext() {
 }
 document.addEventListener('keydown', ev => {
   if (ev.key !== 'Enter' || !(ev.metaKey || ev.ctrlKey) || ev.repeat || ev.isComposing) return;
-  if (SHOOT || document.querySelector('.quick, .picker, .viewer') || $('viewDetail').classList.contains('hidden') || $('reviewBar').classList.contains('hidden') || $('overlay').classList.contains('show')) return;
+  if (SHOOT || document.querySelector('.quick, .picker, .viewer, .sel') || $('viewDetail').classList.contains('hidden') || $('reviewBar').classList.contains('hidden') || $('overlay').classList.contains('show')) return;
   ev.preventDefault(); okNext();
 });
 
@@ -1516,7 +1523,7 @@ function openDetail(item, keepPhotos) {
   const review = item.status === '生成済';
   $('reviewBar').classList.toggle('hidden', !item.hasGenerated || !(review || item.status === '出品OK'));
   ['btnOkNext', 'btnSkip', 'reviewLeft'].forEach(id => $(id).classList.toggle('hidden', !review));
-  if (!keepPhotos) { $('refUrl').value = ''; growText($('refUrl')); $('refMsg').textContent = ''; $('refCands').innerHTML = ''; drawPick(); }
+  if (!keepPhotos) { $('refUrl').value = ''; growText($('refUrl')); $('refMsg').textContent = ''; CANDS = []; drawCandBtn(); }
   drawSites();
   const note = $('dNote'); note.textContent = item.note; note.classList.toggle('hidden', !item.note);
 
@@ -2239,7 +2246,7 @@ function drawSites() {
   siteUrls(STATE.current && STATE.current.addUrl).forEach(u => {
     const row = document.createElement('div'); row.className = 'site';
     const a = document.createElement('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = u; a.textContent = u.replace(/^https?:\/\/(www\.)?/, '');
-    const v = document.createElement('button'); v.className = 'btn sm'; v.textContent = '写真を見る'; v.onclick = () => loadSites([u]);
+    const v = document.createElement('button'); v.className = 'btn sm'; v.textContent = '写真を見る'; v.onclick = () => loadSites([u], true);
     const x = document.createElement('button'); x.className = 'btn sm'; x.textContent = '✕'; x.title = 'このサイトを外す';
     x.onclick = () => { const no = STATE.current.no; refTurn(() => saveSites(no, siteUrls(STATE.current.addUrl).filter(z => z !== u))).catch(e => showMsg(errText(e))); };
     row.append(a, v, x); box.appendChild(row);
@@ -2252,11 +2259,11 @@ async function loadRefUrl() {
   $('refUrl').value = ''; growText($('refUrl'));
   await loadSites(urls);
 }
-async function loadSites(urls) {
+async function loadSites(urls, onlyPhotos) {
   const no = STATE.current.no, msg = $('refMsg'), still = () => STATE.current && STATE.current.no === no;
   const have = siteUrls(STATE.current.addUrl), notes = [];
   msg.textContent = `${urls.length}件を読み込んでいます...`;
-  const got = await Promise.all(urls.map(u => fetchRef(u).then(r => ({ u, r }), e => ({ u, e }))));
+  const got = await Promise.all(urls.map(u => fetchRef(u).then(r => { if (r.kind === 'html') PAGES.set(u, { r, at: Date.now() }); return r; }).then(r => ({ u, r }), e => ({ u, e }))));
   const pages = got.filter(g => !(g.r && g.r.kind === 'image')), files = got.filter(g => g.r && g.r.kind === 'image').map(g => new File([g.r.buf], 'ref.jpg', { type: g.r.type }));
   const want = have.concat(pages.map(g => g.u)).filter((u, i, a) => a.indexOf(u) === i);
   if (want.length > MAX_SITES) notes.push(`サイトは${MAX_SITES}つまでです。入らなかったもの：${want.slice(MAX_SITES).map(u => new URL(u).hostname).join('、')}`);
@@ -2272,45 +2279,123 @@ async function loadSites(urls) {
     const l = pageImages(g.r); n += l.length; addCands(l);
     if (!l.length) notes.push(`${host}：写真が見つかりませんでした。画像を直接ドラッグしてください`);
   });
-  msg.textContent = (n ? ['使う写真を押して選び、「入れる」を押してください（何枚でも）。'] : []).concat(notes).join('\n');
-  drawPick();
+  msg.textContent = notes.join('\n');
+  drawCandBtn();
+  const read = got.some(g => g.r && g.r.kind === 'html');
+  if (n) openCands();
+  else if (read && !onlyPhotos) await rewriteFromSites(notes.join('\n')); // 選ぶ写真がなければ、すぐに文を作る
 }
-function addCands(urls) {
-  const box = $('refCands'), have = Array.from(box.children).map(im => im.dataset.url);
-  urls.filter(u => !have.includes(u)).forEach(u => {
-    const im = document.createElement('img'); im.dataset.url = u; im.referrerPolicy = 'no-referrer'; im.src = u;
-    im.onerror = () => { im.remove(); drawPick(); }; im.onload = () => { if (im.naturalWidth < 150 || im.naturalHeight < 150) { im.remove(); drawPick(); } };
-    im.onclick = () => { im.classList.toggle('pick'); drawPick(); };
-    box.appendChild(im);
+// ---------- 商品ページの写真を選ぶ ----------
+const PAGES = new Map(); // 読んだページ（10分だけ覚えて、文を作るときに使い回す）
+let CANDS = [];          // {id, src, ref:参考に入れる, sell:出品写真に入れる, doneRef, doneSell, bad:小さい・読めない}
+function addCands(urls) { urls.forEach(u => { if (!CANDS.some(c => c.src === u)) CANDS.push({ id: u, src: u, ref: false, sell: false }); }); }
+function drawCandBtn() {
+  const n = CANDS.filter(c => !c.bad).length, b = $('btnCands'); b.classList.toggle('hidden', !n); b.textContent = `見つかった写真 ${n}枚から選ぶ`;
+}
+/** 「参考」「出品写真」のボタン。両方に入れてもよい */
+function pickBar(c, onChange) {
+  const bar = document.createElement('div'); bar.className = 'pickBar';
+  [['ref', '参考', 'doneRef'], ['sell', '出品写真', 'doneSell']].forEach(([k, label, done]) => {
+    const b = document.createElement('button'); b.className = k + (c[k] ? ' on' : ''); b.textContent = c[done] ? label + ' 済み' : (c[k] ? '✓ ' : '') + label; b.disabled = !!c[done];
+    b.onclick = ev => { ev.stopPropagation(); c[k] = !c[k]; onChange(); }; bar.appendChild(b);
   });
+  return bar;
 }
-function drawPick() {
-  const n = document.querySelectorAll('#refCands img.pick').length;
-  $('refPick').classList.toggle('hidden', !document.querySelector('#refCands img:not(.done)'));
-  $('btnPick').textContent = `選んだ${n}枚を入れる`; $('btnPick').disabled = !n;
+function openCands() {
+  document.querySelectorAll('.sel').forEach(x => x.remove());
+  const ov = document.createElement('div'), head = document.createElement('div'), grid = document.createElement('div'), foot = document.createElement('div');
+  ov.className = 'sel'; head.className = 'selHead'; grid.className = 'selGrid'; foot.className = 'selFoot'; ov.append(head, grid, foot);
+  const btn = (text, cls, fn) => { const b = document.createElement('button'); b.className = 'btn ' + cls; b.textContent = text; b.onclick = fn; return b; };
+  const live = () => CANDS.filter(c => !c.bad);
+  const t = document.createElement('b'); t.textContent = '使う写真を選ぶ'; const sm = document.createElement('small');
+  sm.textContent = '写真を押すと拡大。「参考」＝AIが商品を確かめるため、「出品写真」＝ヤフオクに載せる写真に追加（両方でもよい）'; t.appendChild(sm);
+  const all = k => () => { const l = live().filter(c => !c[k === 'ref' ? 'doneRef' : 'doneSell']), on = !l.every(c => c[k]); l.forEach(c => { c[k] = on; }); draw(); };
+  head.append(t, btn('全部を参考に', 'sm', all('ref')), btn('全部を出品写真に', 'sm', all('sell')), btn('✕ 閉じる', 'sm', () => ov.remove()));
+  const go = btn('', 'main', () => { ov.remove(); applyCands(true); }), only = btn('写真だけ入れる', '', () => { ov.remove(); applyCands(false); }), cnt = document.createElement('span'); cnt.className = 'hint'; cnt.style.margin = 0;
+  foot.append(cnt, only, go);
+  const cells = new Map();
+  const draw = () => {
+    const nr = live().filter(c => c.ref).length, ns = live().filter(c => c.sell).length;
+    cnt.textContent = `参考 ${nr}枚・出品写真 ${ns}枚`; only.disabled = !(nr + ns);
+    go.textContent = nr + ns ? '決定して、タイトルと商品説明を作る' : '写真は使わず、タイトルと商品説明を作る';
+    live().forEach(c => { const cell = cells.get(c); cell.classList.toggle('on', c.ref || c.sell); cell.classList.toggle('done', !!(c.doneRef && c.doneSell)); cell.replaceChild(pickBar(c, draw), cell.lastChild); });
+  };
+  live().forEach(c => {
+    const cell = document.createElement('div'), im = document.createElement('img'); cell.className = 'selCell'; im.referrerPolicy = 'no-referrer'; im.alt = '';
+    const bad = () => { c.bad = true; c.ref = c.sell = false; cell.remove(); draw(); drawCandBtn(); };
+    im.onerror = bad; im.onload = () => { if (im.naturalWidth < 150 || im.naturalHeight < 150) bad(); };
+    im.onclick = () => viewPhotos(live(), c.id, { bar: pickBar, done: draw });
+    im.src = c.src; cell.append(im, document.createElement('div')); cells.set(c, cell); grid.appendChild(cell);
+  });
+  draw(); document.body.appendChild(ov);
 }
-function pickAll() { document.querySelectorAll('#refCands img:not(.done)').forEach(im => im.classList.add('pick')); drawPick(); }
-async function addPicked() {
-  const ims = Array.from(document.querySelectorAll('#refCands img.pick'));
-  const ok = await addRefFrom(ims.map(im => im.dataset.url));
-  ims.forEach(im => { if (ok.includes(im.dataset.url)) { im.classList.remove('pick'); im.classList.add('done'); } });
-  drawPick();
+/** 選んだ写真を、参考画像・出品写真に入れる。write なら続けて、商品ページをもとにタイトルと商品説明を作り直す */
+async function applyCands(write) {
+  const no = STATE.current.no, l = CANDS.filter(c => !c.bad && (c.ref || c.sell)), notes = [];
+  if (l.length) {
+    busy(`写真${l.length}枚を読み込んでいます...`);
+    const got = await fetchImages(l.map(c => c.src)), files = new Map(l.map((c, i) => [c, got[i].f]).filter(x => x[1]));
+    const ng = got.filter(g => g.e); if (ng.length) notes.push(`写真${ng.length}枚は読めませんでした（${errText(ng[0].e)}）`);
+    const ref = l.filter(c => c.ref && files.has(c)), sell = l.filter(c => c.sell && files.has(c));
+    if (ref.length && await addRefFiles(ref.map(c => files.get(c)), no, true)) ref.forEach(c => { c.ref = false; c.doneRef = true; });
+    else if (ref.length) notes.push('参考画像に入れられませんでした');
+    if (sell.length) {
+      busy(`出品写真に${sell.length}枚を足しています...`);
+      try {
+        await orderSaved();
+        const list = await call('apiAddPhotos', no, await resizeAll(sell.map(c => files.get(c)), null, true));
+        if (STATE.current && STATE.current.no === no) renderPhotos(list);
+        sell.forEach(c => { c.sell = false; c.doneSell = true; });
+        const over = list.filter(x => x.use === false).length; if (over) notes.push(`出品に使えるのは${YAHOO.MAX_PHOTOS}枚までなので、${over}枚は「参考の写真」に入っています。ドラッグで入れ替えられます`);
+      } catch (e) { notes.push('出品写真に入れられませんでした：' + errText(e)); }
+    }
+    busy('');
+  }
+  if (write) await rewriteFromSites(notes.join('\n')); else if (notes.length) showMsg(notes.join('\n'), 'info'); else toast('写真を入れました');
+}
+/** 商品ページの内容で、タイトルと商品説明を作り直す（手で直した文があるときだけ確かめる） */
+async function rewriteFromSites(note) {
+  const cur = STATE.current;
+  if ((STATE.dirty || cur.edited) && !confirm('手直しした文があります。商品ページをもとに、タイトルと商品説明を作り直しますか？（今の文は消えます）')) { if (note) showMsg(note, 'info'); return; }
+  await withItem('商品ページを読んで、タイトルと商品説明を作っています（30秒〜1分）...', async () => { await keepListing(); return call('apiGenerate', cur.no); }, '商品ページをもとに作り直しました');
+  if (note) showMsg([$('globalMsg').textContent, note].filter(Boolean).join('\n'), 'info');
+}
+/** ページの本文（AI に渡す）。商品のデータ・題名・説明・本文の順 */
+API.readPage = async url => {
+  const c = PAGES.get(url), r = c && Date.now() - c.at < 10 * 60 * 1000 ? c.r : await fetchRef(url);
+  if (r.kind !== 'html') return '';
+  const doc = new DOMParser().parseFromString(decodePage(r), 'text/html'), out = [];
+  const flat = v => { if (Array.isArray(v)) v.forEach(flat); else if (v && typeof v === 'object') { if (/Product/.test(String(v['@type']))) { const o = [].concat(v.offers || [])[0] || {}; [['商品名', v.name], ['ブランド', v.brand && (v.brand.name || v.brand)], ['型番', v.mpn || v.model || v.sku], ['説明', v.description], ['価格', o.price || o.lowPrice]].forEach(([k, x]) => { if (x && typeof x !== 'object') out.push(`${k}：${x}`); }); } if (v['@graph']) flat(v['@graph']); } };
+  doc.querySelectorAll('script[type="application/ld+json"]').forEach(x => { try { flat(JSON.parse(x.textContent)); } catch (e) {} });
+  if (doc.title) out.push('ページの題名：' + doc.title);
+  const d = doc.querySelector('meta[name="description"],meta[property="og:description"]'); if (d) out.push('ページの説明：' + d.getAttribute('content'));
+  if (doc.body) {
+    doc.body.querySelectorAll('script,style,noscript,svg,iframe,nav,header,footer,select,button').forEach(x => x.remove());
+    doc.body.querySelectorAll('br,p,div,li,tr,dt,dd,h1,h2,h3,h4').forEach(x => x.append('\n')); doc.body.querySelectorAll('td,th').forEach(x => x.append(' '));
+    out.push(doc.body.textContent.replace(/[ \t\u00a0]+/g, ' ').replace(/\s*\n\s*/g, '\n'));
+  }
+  return out.join('\n').trim();
+};
+/** 画像をまとめて読む（同時に4枚）→ [{u, f:ファイル} か {u, e:失敗}] */
+async function fetchImages(urls) {
+  const got = []; let k = 0;
+  await Promise.all([0, 1, 2, 3].map(async () => { while (k < urls.length) { const i = k++; try { got[i] = { u: urls[i], f: await refImageFile(urls[i]) }; } catch (e) { got[i] = { u: urls[i], e }; } } }));
+  return got;
 }
 /** よそのサイトの画像を読んで、まとめて参考画像に入れる。入ったURLを返す（読めないものがあっても、残りは入れる） */
 async function addRefFrom(urls) {
-  const no = STATE.current.no, got = [];
+  const no = STATE.current.no;
   busy(`画像${urls.length}枚を読み込んでいます...`);
-  let k = 0;
-  await Promise.all([0, 1, 2, 3].map(async () => { while (k < urls.length) { const i = k++; try { got[i] = { u: urls[i], f: await refImageFile(urls[i]) }; } catch (e) { got[i] = { u: urls[i], e }; } } }));
+  const got = await fetchImages(urls);
   busy('');
   const ok = got.filter(g => g.f), ng = got.filter(g => g.e);
-  const saved = ok.length ? await addRefFiles(ok.map(g => g.f), no) : false;
+  const saved = ok.length ? await addRefFiles(ok.map(g => g.f), no, true) : false;
   if (ng.length) showMsg(`${ng.length}枚は読めませんでした（${errText(ng[0].e)}）。画像を保存して「ファイルから」で入れてください。`);
   return saved ? ok.map(g => g.u) : [];
 }
 // よそのウィンドウから画像を落とす。写真の並べ替え（VIEW.drag）や、文字の移動には手を出さない
 function refDrag(ev) {
-  if (SHOOT || VIEW.drag || !STATE.current || $('viewDetail').classList.contains('hidden') || document.querySelector('.quick, .picker, .viewer')) return false;
+  if (SHOOT || VIEW.drag || !STATE.current || $('viewDetail').classList.contains('hidden') || document.querySelector('.quick, .picker, .viewer, .sel')) return false;
   const t = Array.from(ev.dataTransfer ? ev.dataTransfer.types : []);
   // 範囲を選んで何枚もまとめて落とすと text/html だけになる。入力欄の上なら、文字の移動として任せる
   return t.includes('Files') || t.includes('text/uri-list') || (t.includes('text/html') && !(ev.target.closest && ev.target.closest('input,textarea')));
@@ -2338,11 +2423,11 @@ $('addRefPhotos').addEventListener('change', (ev) => {
   ev.target.value = '';
   if (files.length) addRefFiles(files);
 });
-async function addRefFiles(files, at) {
+async function addRefFiles(files, at, raw) {
   const no = at || STATE.current.no;
   busy(`参考画像${files.length}枚を足しています...`);
   try {
-    const list = await refTurn(async () => call('apiAddRefPhotos', no, await resizeAll(files)));
+    const list = await refTurn(async () => call('apiAddRefPhotos', no, await resizeAll(files, null, raw)));
     if (STATE.current && STATE.current.no === no) renderRefPhotos(list);
     toast(`参考画像を${files.length}枚足しました`);
     return true;
@@ -2460,15 +2545,15 @@ async function orderSaved() {
   if (ORDER.failed) throw new Error(ORDER.failed);
 }
 /** 写真を画面いっぱいに出す（← → で前後、Esc・✕・まわりの黒いところで閉じる。スマホは横にはらうと前後） */
-function viewPhotos(list, id) {
+function viewPhotos(list, id, opt) {
   const l = list.filter(p => p.src); let i = l.findIndex(p => p.id === id);
   if (!l.length) return;
   if (i < 0) i = 0;
-  const ov = document.createElement('div'), img = document.createElement('img'), cap = document.createElement('div'); ov.className = 'viewer'; cap.className = 'cap';
-  const show = () => { img.src = l[i].src; cap.textContent = `${i + 1} / ${l.length}`; };
+  const ov = document.createElement('div'), img = document.createElement('img'), cap = document.createElement('div'); ov.className = 'viewer' + (opt && opt.bar ? ' withBar' : ''); img.referrerPolicy = 'no-referrer'; cap.className = 'cap';
+  const show = () => { img.src = l[i].src; cap.textContent = `${i + 1} / ${l.length}`; if (opt && opt.bar) { const b = opt.bar(l[i], show), old = ov.querySelector('.pickBar'); if (old) old.replaceWith(b); else ov.appendChild(b); } };
   const step = d => { i = (i + d + l.length) % l.length; show(); };
   const close = () => {
-    ov.remove(); document.removeEventListener('keydown', key, true);
+    ov.remove(); document.removeEventListener('keydown', key, true); if (opt && opt.done) { opt.done(); return; }
     if (VIEW.use.concat(VIEW.ref).includes(l[i])) { VIEW.sel = l[i].id; drawPhotos(); } // 最後に見ていた写真を、元の画面でも選んでおく
   };
   const key = ev => {
@@ -2478,6 +2563,7 @@ function viewPhotos(list, id) {
   const btn = (cls, text, label, fn) => { const b = document.createElement('button'); b.className = cls; b.textContent = text; b.setAttribute('aria-label', label); b.onclick = ev => { ev.stopPropagation(); fn(); }; return b; };
   // 写真のまわりの黒いところを押したら閉じる（写真の上なら閉じない）
   ov.onclick = ev => {
+    if (ev.target.closest('.pickBar')) return;
     const b = img.getBoundingClientRect(), k = Math.min((b.width - 16) / img.naturalWidth, (b.height - 64) / img.naturalHeight) || 0;
     const cx = b.left + b.width / 2, cy = b.top + 52 + (b.height - 64) / 2;
     if (Math.abs(ev.clientX - cx) > img.naturalWidth * k / 2 || Math.abs(ev.clientY - cy) > img.naturalHeight * k / 2) close();
