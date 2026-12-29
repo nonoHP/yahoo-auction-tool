@@ -99,10 +99,18 @@ try{if(location.hostname==='nonohp.github.io'){
   /* 確認の画面 */
   .dCols { display:flex; flex-direction:column; } .dCol { display:contents; }
   .o1 { order:1; } .o2 { order:2; } .o3 { order:3; } .o4 { order:4; } .o5 { order:5; } .o6 { order:6; }
-  #dBig { width:100%; height:44vh; object-fit:contain; background:#f3f3f6; border-radius:8px; cursor:pointer; display:block; margin-top:8px; }
+  #dBig { width:100%; height:36vh; object-fit:contain; background:#f3f3f6; border-radius:8px; cursor:pointer; display:block; margin-top:8px; }
   #dThumbs img { cursor:pointer; } #dThumbs img.on { outline:3px solid var(--main); }
   #reviewBar { position:sticky; top:var(--hh,84px); z-index:9; display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:10px 12px; }
   #reviewBar .main { flex:1; min-width:180px; padding:13px; font-size:16px; background:var(--ok); }
+  textarea.grow { resize:none; overflow:hidden; display:block; }
+  .phTools { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+  .phTools .btn { padding:7px 10px; font-size:13px; }
+  .phHead { width:100%; font-size:12px; font-weight:bold; color:var(--sub); margin-top:4px; }
+  #dThumbs .ph { cursor:grab; }
+  #dThumbs .ph.ref img { opacity:.55; }
+  #dThumbs .ph .n { position:absolute; left:3px; top:3px; min-width:20px; height:20px; border-radius:10px; background:var(--main); color:#fff; font-size:12px; font-weight:bold; display:flex; align-items:center; justify-content:center; pointer-events:none; }
+  #dThumbs .ph.dropL { box-shadow:-4px 0 0 var(--main); } #dThumbs .ph.dropR { box-shadow:4px 0 0 var(--main); }
   .flag { display:inline-block; background:#fff1d6; color:#8a5200; border-radius:6px; padding:3px 8px; font-size:12px; font-weight:bold; margin:6px 6px 0 0; }
   /* 広い画面：左に一覧、右に中身 */
   @media (min-width:1000px) {
@@ -117,7 +125,6 @@ try{if(location.hostname==='nonohp.github.io'){
     body.split #viewDetail > .card { margin-top:0 !important; }
     body.split .dCols { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); gap:0 12px; align-items:start; }
     body.split .dCol { display:block; min-width:0; }
-    body.split #dTitle { height:4.6em; }
     body.split #dDesc { height:max(320px, calc(100vh - 470px)); }
   }
   .history { font-size:13px; white-space:pre-wrap; color:#444; background:#fafafa; border-radius:8px; padding:8px; margin-top:8px; }
@@ -211,6 +218,7 @@ try{if(location.hostname==='nonohp.github.io'){
   .picker { position:fixed; inset:0; z-index:70; background:#f5f5f7; display:flex; flex-direction:column; }
   .pickHead { padding:14px 16px; font-size:14px; font-weight:600; background:#fff; border-bottom:1px solid var(--line); }
   .pickGrid { flex:1; overflow-y:auto; display:grid; grid-template-columns:repeat(3,1fr); gap:6px; padding:8px; align-content:start; }
+  @media (min-width:700px) { .pickGrid { grid-template-columns:repeat(auto-fill,170px); } }
   .pickCell { position:relative; aspect-ratio:1; border-radius:10px; overflow:hidden; background:#ddd; cursor:pointer; }
   .pickCell img { width:100%; height:100%; object-fit:cover; display:block; opacity:.55; }
   .pickCell.on img { opacity:1; }
@@ -372,6 +380,12 @@ try{if(location.hostname==='nonohp.github.io'){
       <input type="file" id="addPhotos" accept="image/*" multiple class="hidden">
       <img id="dBig" class="hidden" alt="" onclick="bigStep()">
       <div class="thumbs" id="dThumbs"></div>
+      <div class="phTools hidden" id="phTools">
+        <button class="btn" onclick="movePhoto('first')">1枚目にする</button>
+        <button class="btn" onclick="movePhoto('left')">← 前へ</button>
+        <button class="btn" onclick="movePhoto('right')">後ろへ →</button>
+        <button class="btn" id="btnUse" onclick="movePhoto('toggle')"></button>
+      </div>
     </div>
     </div>
     <div class="o3">
@@ -381,7 +395,7 @@ try{if(location.hostname==='nonohp.github.io'){
       <label class="lb">ヤフオクの商品の状態</label>
       <select id="fYCond" onchange="listingDirty()"></select>
       <label class="lb">カテゴリ（AIの案。ヤフオクで正しいか確かめてください）</label>
-      <div class="copyline"><input type="text" id="fCategory" oninput="listingDirty()"><button class="btn sm" onclick="copyField('fCategory','カテゴリ')">コピー</button></div>
+      <div class="copyline"><textarea id="fCategory" class="grow" rows="1" oninput="growText(this); listingDirty()"></textarea><button class="btn sm" onclick="copyField('fCategory','カテゴリ')">コピー</button></div>
       <label class="lb">カテゴリID（オークタウン用。登録のとき自動で入る。違うときは「候補」から選ぶ）</label>
       <div class="copyline"><input type="text" id="fCatId" inputmode="numeric" placeholder="例：2084245309" oninput="listingDirty()"><button class="btn sm" onclick="findCatId()">候補</button></div>
       <div id="catCands"></div>
@@ -420,8 +434,8 @@ try{if(location.hostname==='nonohp.github.io'){
           <h2 style="margin:0">タイトル</h2>
           <button class="btn main" onclick="copyField('dTitle','タイトル')">コピー</button>
         </div>
-        <textarea id="dTitle" rows="3" oninput="onEdit()"></textarea>
-        <div class="count" id="dCount"></div>
+        <textarea id="dTitle" class="grow" rows="2" oninput="onEdit()"></textarea>
+        <div class="row" style="justify-content:flex-end;margin-top:4px"><button class="btn sm hidden" id="btnFit" onclick="fitTitleNow()">AIで文字数に収める</button><div class="count" id="dCount"></div></div>
       </div>
       <div class="card">
         <div class="row" style="justify-content:space-between">
@@ -641,7 +655,7 @@ async function prepareSheets() {
 }
 
 window.addEventListener('beforeunload', (e) => {
-  if (QUEUE.some(q => q.state === '待ち' || q.state === '処理中' || (SHOOT && q.state === 'エラー' && !q.origId))) { e.preventDefault(); e.returnValue = ''; } // 撮影ページの送れていない写真は閉じると消える
+  if (Object.keys(ORDER.wait).length || QUEUE.some(q => q.state === '待ち' || q.state === '処理中' || (SHOOT && q.state === 'エラー' && !q.origId))) { e.preventDefault(); e.returnValue = ''; } // 撮影ページの送れていない写真は閉じると消える
 });
 
 // 広い画面では、左に一覧（とりまとめ か 一覧）・右に商品の中身を並べる
@@ -1170,7 +1184,11 @@ async function okNext() {
   const cur = STATE.current; if (!cur || cur.status !== '生成済') return;
   const no = cur.no, title = $('dTitle').value.trim();
   if (!title || !$('dDesc').value.trim()) { showMsg('タイトルか説明文が空です。'); return; }
-  if (title.length > STATE.titleMax && !confirm(`タイトルが${title.length}文字で、上限の${STATE.titleMax}文字を超えています。このまま出品OKにしますか？`)) return;
+  if (titleLen() > STATE.titleMax) { // 縮めた結果は、目で見てからもう一度押してもらう
+    await fitTitleNow();
+    if (titleLen() <= STATE.titleMax) showMsg(`タイトルが${STATE.titleMax}文字を超えていたので縮めました。よければ、もう一度「出品OKにして次へ」を押してください。`, 'info');
+    return;
+  }
   const next = nextReview(no);
   showMsg(''); busy('保存しています...');
   const ahead = next ? call('apiGetItem', next.no).catch(() => null) : null;
@@ -1420,7 +1438,7 @@ function openDetail(item, keepPhotos) {
 
   // 出品の項目
   fillSelect($('fYCond'), STATE.yahooConditions, item.yahooCondition, '（未選択）');
-  $('fCategory').value = item.category;
+  $('fCategory').value = item.category; growText($('fCategory'));
   $('fCatId').value = item.catId || '';
   $('catCands').innerHTML = '';
   $('fStart').value = item.startPrice; $('fBuy').value = item.buyPrice; $('fDuration').value = item.duration;
@@ -1495,8 +1513,21 @@ function renderTrade(item) {
   h.classList.toggle('hidden', !item.history);
 }
 
+/** 入力欄を、中身が全部見える高さにする */
+function growText(el) { el.style.height = 'auto'; el.style.height = (el.scrollHeight + el.offsetHeight - el.clientHeight) + 'px'; }
+function growAll() { document.querySelectorAll('textarea.grow').forEach(el => { if (el.offsetParent) growText(el); }); }
+window.addEventListener('resize', growAll);
+function titleLen() { return [...$('dTitle').value.trim()].length; }
+/** 上限を超えたタイトルを AI で縮める（保存は「手直しを保存」か「出品OKにして次へ」） */
+async function fitTitleNow() {
+  busy('タイトルを文字数に収めています...');
+  try { $('dTitle').value = await call('apiFitTitle', $('dTitle').value); onEdit(); toast(`${titleLen()}文字に収めました`); }
+  catch (e) { showMsg(errText(e)); }
+  busy('');
+}
 function updateCount() {
-  const len = $('dTitle').value.trim().length;
+  const len = titleLen();
+  growText($('dTitle')); $('btnFit').classList.toggle('hidden', len <= STATE.titleMax);
   const c = $('dCount');
   c.textContent = `${len} / ${STATE.titleMax}文字` + (len > STATE.titleMax ? '（超過しています）' : '');
   c.classList.toggle('over', len > STATE.titleMax);
@@ -1559,9 +1590,9 @@ async function quickCopy(no) {
 const SHARE = {};
 async function sharePhotos(no) {
   if (!navigator.canShare) { toast('このブラウザは共有に対応していません。詳細画面のZIPを使ってください'); return; }
-  if (!SHARE[no]) {
+  if (!SHARE[no] || ORDER.wait[no]) {
     busy('写真を読み込んでいます...');
-    try { SHARE[no] = await call('apiGetPhotoFiles', no); } catch (e) { busy(''); showMsg(errText(e)); return; }
+    try { await orderSaved(); SHARE[no] = await call('apiGetPhotoFiles', no); } catch (e) { busy(''); showMsg(errText(e)); return; }
     busy('');
   }
   openPicker(no);
@@ -1569,10 +1600,13 @@ async function sharePhotos(no) {
 // 出品に使う写真を、タップした順に10枚まで選ぶ（選んだものは商品ごとに覚える）
 function openPicker(no) {
   const files = SHARE[no];
-  const key = 'yahooTool.pick.' + no;
-  let order = null; try { order = JSON.parse(localStorage.getItem(key)); } catch (e) {}
-  if (!Array.isArray(order)) order = files.slice(0, YAHOO.MAX_PHOTOS).map((_, i) => i);
-  order = order.filter(i => i < files.length);
+  let order = pickedPhotos(no, files).map(f => files.indexOf(f));
+  // 選んだ順は商品フォルダに保存する（PC・スマホ・ZIP で同じ順になる）
+  const save = () => {
+    const rest = files.map((_, i) => i).filter(i => !order.includes(i));
+    ORDER.wait[no] = { ids: order.concat(rest).map(i => files[i].photoId), use: order.length };
+    files.forEach((f, i) => { f.use = order.includes(i); }); files.picked = order.slice(); clearTimeout(ORDER.timer); ORDER.timer = setTimeout(flushPhotoOrder, 1500);
+  };
   if (!files._urls) files._urls = files.map(f => URL.createObjectURL(f));
   const ov = document.createElement('div'); ov.className = 'picker';
   const head = document.createElement('div'); head.className = 'pickHead';
@@ -1598,12 +1632,12 @@ function openPicker(no) {
         if (j >= 0) order.splice(j, 1);
         else if (order.length >= YAHOO.MAX_PHOTOS) { toast(`ヤフオクは${YAHOO.MAX_PHOTOS}枚までです。外してから選んでください`); return; }
         else order.push(i);
-        localStorage.setItem(key, JSON.stringify(order)); draw();
+        save(); draw();
       };
       grid.appendChild(cell);
     });
   }
-  bClear.onclick = () => { order = []; localStorage.setItem(key, '[]'); draw(); };
+  bClear.onclick = () => { order = []; save(); draw(); };
   bClose.onclick = () => ov.remove();
   bSend.onclick = async () => {
     const pick = order.map((i, k) => new File([files[i]], `${String(k + 1).padStart(2, '0')}_${no}.jpg`, { type: files[i].type || 'image/jpeg' }));
@@ -1618,7 +1652,7 @@ async function quickListed(no) {
   busy('');
 }
 // ---------- オークタウン（無料の「CSV一括登録」）用の ZIP ----------
-// 出品待ち（出品OK）をまとめて「CSV（Shift_JIS）＋写真」の ZIP にする。写真は「② 写真を送る」で選んだ順（選んでいなければ先頭10枚）
+// 出品待ち（出品OK）をまとめて「CSV（Shift_JIS）＋写真」の ZIP にする。写真は詳細画面で決めた順（決めていなければ先頭10枚）
 let ZIPPED = [];
 const AUCTOWN_ZIP_MAX = 28 * 1024 * 1024; // 無料プランは1回30MBまで
 function auctownCard(n) {
@@ -1650,15 +1684,17 @@ async function findCatId() {
     m.forEach(c => {
       const b = document.createElement('button'); b.className = 'btn sm'; b.style.cssText = 'display:block;width:100%;text-align:left;margin-top:6px;white-space:normal';
       b.textContent = `${c.path}（${c.id}）`;
-      b.onclick = () => { $('fCatId').value = c.id; $('fCategory').value = c.path; box.innerHTML = ''; listingDirty(); toast('選びました。「出品の項目を保存」を押してください'); };
+      b.onclick = () => { $('fCatId').value = c.id; $('fCategory').value = c.path; growText($('fCategory')); box.innerHTML = ''; listingDirty(); toast('選びました。「出品の項目を保存」を押してください'); };
       box.appendChild(b);
     });
   } catch (e) { box.innerHTML = ''; showMsg(errText(e)); }
 }
+/** 出品に使う写真を順に（10枚まで）。順番を決めていない昔の商品だけ、この端末で前に選んだ順を使う */
 function pickedPhotos(no, files) {
-  let order = null; try { order = JSON.parse(localStorage.getItem('yahooTool.pick.' + no)); } catch (e) {}
-  if (!Array.isArray(order) || !order.length) order = files.slice(0, YAHOO.MAX_PHOTOS).map((_, i) => i);
-  return order.filter(i => i < files.length).slice(0, YAHOO.MAX_PHOTOS).map(i => files[i]);
+  let order = files.picked || null;
+  if (!order && !files.saved) { try { order = JSON.parse(localStorage.getItem('yahooTool.pick.' + no)); } catch (e) {} }
+  const l = Array.isArray(order) && order.length ? order.filter(i => i < files.length).map(i => files[i]) : files.filter(f => f.use !== false);
+  return l.slice(0, YAHOO.MAX_PHOTOS);
 }
 // ZIP に入れる写真：昔の元写真など大きいもの（1.5MB超か長い辺1200px超）は 1200px の JPEG に縮める（無料プランは1回30MBまで）
 async function zipImage(f) {
@@ -1678,6 +1714,7 @@ async function makeAuctownZip() {
   const s = await API.getSettings();
   const ok = [], ng = [];
   try {
+    busy('写真の順番を確かめています...'); await orderSaved();
     for (let i = 0; i < list.length; i++) {
       busy(`ZIP を作っています（${i + 1}/${list.length}）${list[i].no}...`);
       const it = await call('apiGetItem', list[i].no);
@@ -1752,7 +1789,7 @@ function saveFinal() {
   withItem('保存しています...', () => call('apiSaveFinal', no, $('dTitle').value.trim(), $('dDesc').value), '保存しました');
 }
 function listingForm() {
-  return { yahooCondition: $('fYCond').value, category: $('fCategory').value.trim(), startPrice: $('fStart').value,
+  return { yahooCondition: $('fYCond').value, category: $('fCategory').value.replace(/\s*\n\s*/g, ' ').trim(), startPrice: $('fStart').value,
     buyPrice: $('fBuy').value, duration: $('fDuration').value, shipDays: $('fShipDays').value, catId: $('fCatId').value.trim() };
 }
 function saveListing() {
@@ -1818,9 +1855,9 @@ function saveInputs(regen) {
 function loadPhotos(no) {
   const th = $('dThumbs');
   th.innerHTML = '<span style="font-size:13px;color:#777">写真を読み込み中...</span>';
-  $('dBig').classList.add('hidden'); $('dBig').removeAttribute('src');
+  $('dBig').classList.add('hidden'); $('dBig').removeAttribute('src'); $('phTools').classList.add('hidden');
   loadRefPhotos(no);
-  call('apiGetPhotos', no).then(list => {
+  (ORDER.wait[no] ? flushPhotoOrder() : ORDER.running).then(() => call('apiGetPhotos', no)).then(list => {
     if (!STATE.current || STATE.current.no !== no) return;
     renderPhotos(list);
     const next = STATE.current.status === '生成済' && nextReview(no);
@@ -1873,35 +1910,109 @@ async function deleteRefPhoto(p) {
 async function useRefAsListing(p) {
   busy('出品用の写真に移しています...');
   try {
+    await orderSaved();
     const r = await call('apiUseRefAsListing', STATE.current.no, p.id);
     renderPhotos(r.photos); renderRefPhotos(r.refs);
     toast('出品用の写真に移しました');
   } catch (e) { showMsg(errText(e)); }
   busy('');
 }
-/** 大きい写真を差しかえる（小さい写真を押す／大きい写真を押すと次へ） */
-function showBig(img) {
-  document.querySelectorAll('#dThumbs img').forEach(x => x.classList.toggle('on', x === img));
-  $('dBig').classList.toggle('hidden', !img);
-  if (img) $('dBig').src = img.src;
-}
-function bigStep() {
-  const l = Array.from(document.querySelectorAll('#dThumbs img')); if (!l.length) return;
-  showBig(l[(l.findIndex(x => x.classList.contains('on')) + 1) % l.length]);
-}
+// 写真の順番：VIEW.use＝出品に使う（10枚まで・この順で出品）、VIEW.ref＝参考（ツールには残すが出品には使わない）
+let VIEW = { no: '', use: [], ref: [], sel: '' };
 function renderPhotos(list) {
-  const th = $('dThumbs'); th.innerHTML = ''; showBig(null);
-  if (!list.length) { th.innerHTML = '<span style="font-size:13px;color:#777">写真がありません</span>'; return; }
-  list.forEach(p => {
-    const w = document.createElement('div'); w.className = 'ph';
-    if (p.src) { const img = document.createElement('img'); img.src = p.src; img.title = p.name; img.onclick = () => showBig(img); w.appendChild(img); }
+  VIEW = { no: STATE.current.no, use: list.filter(p => p.use !== false).slice(0, YAHOO.MAX_PHOTOS), ref: [], sel: '' };
+  VIEW.ref = list.filter(p => !VIEW.use.includes(p));
+  VIEW.sel = (VIEW.use[0] || VIEW.ref[0] || {}).id || '';
+  delete SHARE[VIEW.no]; // 「写真を送る」・ZIP は、読み直してから使う
+  drawPhotos();
+}
+function drawPhotos() {
+  const th = $('dThumbs'); th.innerHTML = '';
+  const all = VIEW.use.concat(VIEW.ref), cur = all.find(p => p.id === VIEW.sel);
+  $('dBig').classList.toggle('hidden', !(cur && cur.src)); if (cur && cur.src) $('dBig').src = cur.src;
+  $('phTools').classList.toggle('hidden', !cur);
+  if (!all.length) { th.innerHTML = '<span style="font-size:13px;color:#777">写真がありません</span>'; return; }
+  $('btnUse').textContent = VIEW.ref.includes(cur) ? '出品に使う' : '参考にまわす';
+  const head = t => { const h = document.createElement('div'); h.className = 'phHead'; h.textContent = t; th.appendChild(h); };
+  head(`出品に使う写真 ${VIEW.use.length}/${YAHOO.MAX_PHOTOS}枚（ドラッグで入れ替え）`);
+  all.forEach((p, i) => {
+    const ref = i >= VIEW.use.length;
+    if (ref && i === VIEW.use.length) head(`参考の写真 ${VIEW.ref.length}枚（残しておくだけで、出品には使いません）`);
+    const w = document.createElement('div'); w.className = 'ph' + (ref ? ' ref' : ''); w.draggable = true;
+    if (p.src) { const img = document.createElement('img'); img.src = p.src; img.title = p.name; img.draggable = false; img.className = p.id === VIEW.sel ? 'on' : ''; w.appendChild(img); }
     else { const d = document.createElement('div'); d.className = 'noimg'; d.textContent = p.name; w.appendChild(d); }
+    if (!ref) { const n = document.createElement('span'); n.className = 'n'; n.textContent = i + 1; w.appendChild(n); }
     const x = document.createElement('button'); x.textContent = '✕'; x.title = '消す';
-    x.onclick = () => deletePhoto(p);
+    x.onclick = ev => { ev.stopPropagation(); deletePhoto(p); };
     w.appendChild(x);
+    w.onclick = () => { VIEW.sel = p.id; drawPhotos(); };
+    const right = ev => { const b = w.getBoundingClientRect(); return ev.clientX > b.left + b.width / 2; };
+    w.ondragstart = ev => { VIEW.drag = p.id; ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', p.id); };
+    w.ondragover = ev => { if (!VIEW.drag) return; ev.preventDefault(); const rt = right(ev); w.classList.toggle('dropR', rt); w.classList.toggle('dropL', !rt); };
+    w.ondragleave = () => w.classList.remove('dropL', 'dropR');
+    w.ondragend = () => { VIEW.drag = ''; };
+    w.ondrop = ev => { ev.preventDefault(); const id = VIEW.drag, rt = right(ev); VIEW.drag = ''; if (id && id !== p.id) placePhoto(id, p.id, rt); else drawPhotos(); };
     th.appendChild(w);
   });
-  showBig(th.querySelector('img'));
+}
+function takePhoto(id) {
+  for (const l of [VIEW.use, VIEW.ref]) { const i = l.findIndex(p => p.id === id); if (i >= 0) return l.splice(i, 1)[0]; }
+}
+/** 10枚を超えた分は、参考の先頭へ押し出す */
+function settlePhotos(id) {
+  while (VIEW.use.length > YAHOO.MAX_PHOTOS) VIEW.ref.unshift(VIEW.use.pop());
+  VIEW.sel = id; drawPhotos(); queuePhotoOrder();
+}
+/** id の写真を、target の前（after なら後ろ）に置く */
+function placePhoto(id, target, after) {
+  const p = takePhoto(id); if (!p) return;
+  const l = VIEW.use.some(x => x.id === target) ? VIEW.use : VIEW.ref;
+  l.splice(l.findIndex(x => x.id === target) + (after ? 1 : 0), 0, p);
+  settlePhotos(id);
+}
+/** 大きく出している写真を動かす */
+function movePhoto(how) {
+  const id = VIEW.sel, inRef = VIEW.ref.some(p => p.id === id), l = inRef ? VIEW.ref : VIEW.use, i = l.findIndex(p => p.id === id);
+  if (i < 0) return;
+  if (how === 'left' || how === 'right') {
+    const j = i + (how === 'left' ? -1 : 1);
+    if (j < 0 || j >= l.length) { toast(j < 0 ? '先頭です' : '最後です'); return; }
+    [l[i], l[j]] = [l[j], l[i]];
+  } else {
+    const p = takePhoto(id);
+    if (how === 'first') VIEW.use.unshift(p);
+    else if (inRef) VIEW.use.splice(Math.min(VIEW.use.length, YAHOO.MAX_PHOTOS - 1), 0, p); // いっぱいなら10枚目と入れ替わる
+    else VIEW.ref.unshift(p);
+  }
+  settlePhotos(id);
+}
+// 順番の保存：続けて動かしている間はまとめて、止まったら1回だけ書く
+const ORDER = { wait: {}, timer: null, running: Promise.resolve() };
+function queuePhotoOrder() {
+  ORDER.wait[VIEW.no] = { ids: VIEW.use.concat(VIEW.ref).map(p => p.id), use: VIEW.use.length };
+  delete SHARE[VIEW.no];
+  clearTimeout(ORDER.timer); ORDER.timer = setTimeout(flushPhotoOrder, 700);
+}
+function flushPhotoOrder() {
+  clearTimeout(ORDER.timer);
+  const jobs = ORDER.wait; ORDER.wait = {};
+  Object.keys(jobs).forEach(no => {
+    ORDER.running = ORDER.running.then(() => call('apiSavePhotoOrder', no, jobs[no].ids, jobs[no].use))
+      .then(() => { delete SHARE[no]; localStorage.removeItem('yahooTool.pick.' + no); }, e => {
+        if (!ORDER.wait[no]) ORDER.wait[no] = jobs[no]; // 次に動かしたとき・ZIP の前に、もう一度書く
+        ORDER.failed = `${no} の写真の順番を保存できませんでした：` + errText(e); showMsg(ORDER.failed);
+      });
+  });
+  return ORDER.running;
+}
+/** ZIP・写真を送る前に、順番を書き終える（書けなければ止める） */
+async function orderSaved() {
+  ORDER.failed = ''; await flushPhotoOrder();
+  if (ORDER.failed) throw new Error(ORDER.failed);
+}
+function bigStep() {
+  const l = VIEW.use.concat(VIEW.ref); if (!l.length) return;
+  VIEW.sel = l[(l.findIndex(p => p.id === VIEW.sel) + 1) % l.length].id; drawPhotos();
 }
 $('addPhotos').addEventListener('change', async (ev) => {
   const files = Array.from(ev.target.files || []);
@@ -1911,6 +2022,7 @@ $('addPhotos').addEventListener('change', async (ev) => {
   busy(`写真${files.length}枚を足しています...`);
   try {
     const images = await resizeAll(files);
+    await orderSaved();
     renderPhotos(await call('apiAddPhotos', no, images));
     toast('写真を足しました');
   } catch (e) { showMsg(errText(e)); }
@@ -1920,7 +2032,7 @@ async function deletePhoto(p) {
   if (!confirm(`この写真を消しますか？（ドライブのゴミ箱に入ります）\n${p.name}`)) return;
   const no = STATE.current.no;
   busy('写真を消しています...');
-  try { renderPhotos(await call('apiDeletePhoto', no, p.id)); toast('消しました'); }
+  try { await orderSaved(); renderPhotos(await call('apiDeletePhoto', no, p.id)); toast('消しました'); }
   catch (e) { showMsg(errText(e)); }
   busy('');
 }

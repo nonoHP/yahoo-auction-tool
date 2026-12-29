@@ -64,6 +64,7 @@ function driveQuery(qs) {
 const geminiCalls = [];
 const seenPrompts = [];
 let expectUrlInfo = true;
+let longTitle = '', shortTitles = []; // タイトルが長すぎるときの試験用
 function geminiAnswer(body) {
   const text = body.contents[0].parts[0].text;
   const imgs = body.contents[0].parts.filter(p => p.inlineData).length;
@@ -82,6 +83,8 @@ function geminiAnswer(body) {
   if (text.includes('「商品名」「型式」')) return JSON.stringify({ productName: 'ポータブル/モニター', model: 'PM-15', manufacturer: 'テック', year: '2024', type: '家電・PC周辺' });
   if (text.includes('の仕様をWeb知識')) return '・画面：15.6インチ\n・端子：USB-C';
   if (text.includes('URLのページを読み')) return '・重さ：700g';
+  if (text.includes('上限を超えています')) return JSON.stringify({ title: shortTitles.shift() || '' });
+  if (text.includes('修正指示が入りました') && longTitle) return JSON.stringify({ title: longTitle, description: '直した説明' });
   if (text.includes('修正指示が入りました')) return JSON.stringify({ title: '【美品】テック★モニター★PM-15', description: '直した説明' });
   if (text.includes('タイトルと商品説明文を作成')) {
     if (expectUrlInfo) assert(text.includes('・重さ：700g'), '追加URLの情報がプロンプトに入っていない');
@@ -378,6 +381,29 @@ const ok = (label) => console.log('OK  ' + label);
     global.fetch = realF;
     assert(injected, '注入が走った'); }
   ok('他の端末が同じ行・番号を先に使っていたら、上書きせず止める');
+
+  // タイトルが上限を超えたら AI で縮める。縮まらなければ★の後ろから外す（状態の【　】は残す）
+  { const len = t => [...t].length;
+    longTitle = '【中古】キヤノン★PowerShot A3300 IS★' + 'とくちょう'.repeat(10) + '★1600万画素★光学5倍ズーム★【ジャンク】'; assert(len(longTitle) > 65);
+    shortTitles = ['【中古】キヤノン★PowerShot A3300 IS★1600万画素★【ジャンク】'];
+    assert.strictEqual((await API.apiRefine('G0002', '長く', '')).title, '【中古】キヤノン★PowerShot A3300 IS★1600万画素★【ジャンク】');
+    shortTitles = [longTitle, longTitle]; const cut = (await API.apiRefine('G0002', '長く', '')).title;
+    assert(len(cut) <= 65 && cut.startsWith('【中古】キヤノン★PowerShot A3300 IS') && cut.endsWith('【ジャンク】'), cut);
+    assert.strictEqual(len(await API.apiFitTitle('あ'.repeat(90))), 65, '区切りがなくても収める');
+    assert.strictEqual(await API.apiFitTitle('短い'), '短い'); longTitle = ''; shortTitles = []; }
+  ok('長すぎるタイトルを上限に収める');
+
+  // 写真：12枚なら10枚が出品用・2枚が参考。順番は商品フォルダに保存し、読み出し・ZIP 用の写真も同じ順
+  { const it12 = await API.apiRegisterItem({ images: Array.from({ length: 12 }, (_, i) => ({ name: String(i + 1).padStart(2, '0') + '_p.jpg', mime: 'image/jpeg', data: 'aW1n' })), condition: '中古', template: '自動', startPrice: '500', buyPrice: '' });
+    assert.strictEqual(geminiCalls[geminiCalls.length - 1].imgs, 12, 'AI には12枚とも見せる');
+    let ph = await API.apiGetPhotos(it12.no); assert.deepStrictEqual([ph.length, ph.filter(p => p.use).length], [12, 10]);
+    const ids = ph.map(p => p.id), re = [ids[11], ...ids.slice(0, 11)];
+    await API.apiSavePhotoOrder(it12.no, re, 3); ph = await API.apiGetPhotos(it12.no);
+    assert.deepStrictEqual(ph.map(p => p.id), re); assert.deepStrictEqual(ph.map(p => p.use), re.map((_, i) => i < 3));
+    const fl = await API.apiGetPhotoFiles(it12.no); assert(fl.saved && fl[0].photoId === ids[11] && fl[0].use && !fl[3].use);
+    ph = await API.apiDeletePhoto(it12.no, ids[0]); assert.deepStrictEqual([ph.length, ph.filter(p => p.use).length], [11, 2]);
+    ph = await API.apiAddPhotos(it12.no, [img(1)]); assert.strictEqual(ph.filter(p => p.use).length, 3, '足した写真は空きに入る'); }
+  ok('写真の順番・出品用10枚と参考の写真');
 
   // 番号は撮った順：先に取った番号を使い、AI の終わる順が逆でも入れ替わらない。失敗しても「もう一度」で同じ番号
   { const r1 = await API.apiReserveNo(), r2 = await API.apiReserveNo(), r3 = await API.apiReserveNo();

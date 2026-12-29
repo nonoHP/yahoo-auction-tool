@@ -21,7 +21,9 @@
   const LOG_SHEET = 'ログ';
   const HEADER_ROW = 3;
   const FIRST_ROW = 4;
-  const MAX_IMAGES = 10;
+  const MAX_IMAGES = 20; // AI に見せる写真（出品に使う10枚を超えた分も、裏のラベルなど手がかりになるので見せる）
+  const MAX_IMAGE_CHARS = 14 * 1024 * 1024; // 1回に送る写真の合計（base64。Gemini は1回20MBまで）
+  const MAX_LISTING_PHOTOS = 10; // ヤフオクに出せる写真
 
   const COL = {
     NO: 2, NAME: 3, MODEL: 4, MAKER: 5, YEAR: 6, PROD_URL: 7, YAHOO_URL: 8, SPEC: 9,
@@ -396,6 +398,36 @@
     files.sort((a, b) => a.name.localeCompare(b.name));
     return files;
   }
+  /**
+   * 商品の写真を、決めた順に返す（use＝出品に使う。10枚まで。残りは参考）
+   * 順番は商品フォルダの説明欄に JSON で持つ：photoOrder＝写真のIDの順、photoUse＝先頭の何枚を出品に使うか
+   */
+  async function productPhotos(folderId) {
+    const [files, folder] = await Promise.all([sortedImageFiles(folderId),
+      gjson(`${DRIVE}/${encodeURIComponent(folderId)}?fields=description&supportsAllDrives=true`)]);
+    const meta = readMeta(folder.description), saved = Array.isArray(meta.photoOrder);
+    const order = saved ? meta.photoOrder : [], n = Math.min(MAX_LISTING_PHOTOS, Number(meta.photoUse) || 0);
+    const pick = ids => ids.map(id => files.find(f => f.id === id)).filter(Boolean);
+    const use = pick(order.slice(0, n)), rest = pick(order.slice(n));
+    // 順番を決めたあとに足した写真は、空きがあれば出品に使う
+    files.filter(f => !order.includes(f.id)).forEach(f => (use.length < MAX_LISTING_PHOTOS ? use : rest).push(f));
+    const out = use.map(f => Object.assign(f, { use: true })).concat(rest.map(f => Object.assign(f, { use: false })));
+    out.saved = saved;
+    return out;
+  }
+  /** 写真の順番と、先頭の何枚を出品に使うかを保存する */
+  async function apiSavePhotoOrder(no, ids, use) {
+    const folderId = await getFolderIdForNo(no);
+    if (!folderId) throw new Error('写真フォルダが見つかりません');
+    const url = `${DRIVE}/${encodeURIComponent(folderId)}`;
+    const cur = await gjson(`${url}?fields=description&supportsAllDrives=true`);
+    const meta = readMeta(cur.description);
+    if (cur.description && !Object.keys(meta).length) meta.note = cur.description; // 手で書いた説明は残す
+    meta.photoOrder = ids; meta.photoUse = Math.min(MAX_LISTING_PHOTOS, use);
+    await gjson(`${url}?fields=id&supportsAllDrives=true`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ description: JSON.stringify(meta) })
+    });
+  }
   // 購入ページ・カタログの写真などの「参考画像」。商品フォルダの中の「参考画像」フォルダに入れ、出品用の写真（一覧・ZIP・オークタウン）には混ぜない
   const REF_FOLDER = '参考画像';
   const MAX_REF_IMAGES = 4;
@@ -416,7 +448,11 @@
   // ============================================================
   function imageParts(prompt, images) {
     const parts = [{ text: prompt }];
-    for (const im of images.slice(0, MAX_IMAGES)) parts.push({ inlineData: { mimeType: im.mime || 'image/jpeg', data: im.data } });
+    let chars = 0;
+    for (const im of images.slice(0, MAX_IMAGES)) {
+      chars += String(im.data).length; if (parts.length > 1 && chars > MAX_IMAGE_CHARS) break;
+      parts.push({ inlineData: { mimeType: im.mime || 'image/jpeg', data: im.data } });
+    }
     return parts;
   }
 
@@ -541,6 +577,47 @@ ${listingRules({ no: o.no, s: s, returnable: o.returnable, name: '（Aの商品�
   function templateRules(tpl) {
     return `${tpl.specItems ? ` - 「◆仕様」には次の項目を分かる範囲で必ず入れる：${tpl.specItems}\n` : ''}${tpl.condItems ? ` - 「◆商品状態」には次の項目に触れる。手入力情報に書かれていない項目は、動作確認・通電・IMEI・ネットワーク利用制限のように買い手が必ず知りたいものだけ「未確認」と書き、それ以外は書かない。推測では書かない：${tpl.condItems}\n` : ''}`;
   }
+  /** タイトルを上限の文字数に収める。超えていれば AI で縮め、それでも超えたら★の後ろの要素から外す */
+  async function fitTitle(title, max) {
+    const clean = t => String(t || '').replace(/\s*\n\s*/g, '').trim(), len = t => [...t].length;
+    const orig = clean(title);
+    if (len(orig) <= max) return orig;
+    try {
+      let cur = orig;
+      for (let i = 0; i < 2; i++) {
+        const r = await callGemini([{ text: `
+次のヤフオクのタイトルは${len(cur)}文字あり、上限を超えています。${max - 3 - i * 5}文字以内に縮めたタイトルを作り直してください。
+- 記号・半角も1文字と数える。改行は入れない。
+- 【　】の状態の表示（【未使用】【ジャンク】【動作未確認】など）、メーカー名、商品名、型式は、略さず必ず残す。途中を★で割らない。
+- 削るのは、特徴・スペック・言いかえなど、大事でないものから。要素の区切りは★のまま。
+- 元のタイトルにない事実を足さない。
+
+# タイトル
+${cur}
+
+# 出力形式 (JSONのみ)
+{"title": "縮めたタイトル"}
+` }], true);
+        const t = clean(r && r.title);
+        if (!t) break;
+        if (len(t) <= max) return t;
+        if (len(t) < len(cur)) cur = t;
+      }
+    } catch (e) { /* 混雑などで縮められなければ、下の決まりで切る */ }
+    return cutTitle(orig, max);
+  }
+  /** ★で区切った後ろの要素から外す（状態の【　】は残す） */
+  function cutTitle(title, max) {
+    const len = t => [...t].length, seg = title.split('★');
+    for (let i = seg.length - 1; i >= 1 && len(seg.join('★')) > max; i--) {
+      const tag = (seg[i].match(/【[^】]*】/g) || []).join('');
+      if (tag) seg[i] = tag; else seg.splice(i, 1);
+    }
+    const t = seg.join('★');
+    return len(t) <= max ? t : [...t].slice(0, max).join('');
+  }
+  async function apiFitTitle(title) { return fitTitle(title, (await getSettings()).titleMax); }
+
   /** タイトル・説明文・状態・カテゴリの決まり（出品文の作り直しと、登録時のまとめ呼び出しで共通） */
   function listingRules(o) {
     return `2. **タイトル**:
@@ -666,7 +743,7 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
 
     const cells = {
       [COL.IMEI]: String(result.imei || ''),
-      [COL.TITLE]: String(result.title).replace(/\s*\n\s*/g, '').trim(),
+      [COL.TITLE]: await fitTitle(result.title, s.titleMax),
       [COL.DESC]: String(result.description),
       [COL.UPDATED]: nowText()
     };
@@ -699,7 +776,7 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
 `;
     const result = await callGemini([{ text: prompt }], true);
     if (!result.title || !result.description) throw new Error('修正結果が空でした');
-    result.title = String(result.title).replace(/\s*\n\s*/g, '').trim();
+    result.title = await fitTitle(result.title, s.titleMax);
     return result;
   }
 
@@ -992,7 +1069,7 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
     rowData[COL.CONDITION - 1] = condition;
     rowData[COL.ADD_URL - 1] = payload.addUrl || '';
     rowData[COL.IMEI - 1] = String(ai.imei || '');
-    rowData[COL.TITLE - 1] = hasText ? String(ai.title).replace(/\s*\n\s*/g, '').trim() : '';
+    rowData[COL.TITLE - 1] = hasText ? await fitTitle(ai.title, s.titleMax) : '';
     rowData[COL.DESC - 1] = hasText ? String(ai.description) : '';
     rowData[COL.STATUS - 1] = hasText ? STATUS.GENERATED : STATUS.ERROR;
     rowData[COL.NOTE - 1] = hasText ? '' : '出品文作成エラー：タイトルか説明文が空でした（「作り直す」で作れます）';
@@ -1199,8 +1276,8 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
   /** 写真を読む（同時に4枚ずつ） */
   async function fetchPhotos(no) {
     const folderId = await getFolderIdForNo(no);
-    const files = folderId ? (await sortedImageFiles(folderId)).slice(0, 60) : [];
-    const out = files.map(f => ({ id: f.id, name: f.name, src: '' }));
+    const files = folderId ? (await productPhotos(folderId)).slice(0, 60) : [];
+    const out = files.map(f => ({ id: f.id, name: f.name, use: f.use, src: '' }));
     let next = 0;
     await Promise.all([0, 1, 2, 3].map(async () => {
       while (next < out.length) {
@@ -1323,11 +1400,11 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
     if (!window.JSZip) throw new Error('ZIPの部品を読み込めませんでした。ページを読み込み直してください');
     const folderId = await getFolderIdForNo(no);
     if (!folderId) throw new Error('写真フォルダが見つかりません');
-    const files = await sortedImageFiles(folderId);
+    const files = await productPhotos(folderId);
     if (!files.length) throw new Error('写真がありません');
     const zip = new JSZip();
     for (let i = 0; i < files.length; i++) {
-      zip.file(`${no}_${String(i + 1).padStart(2, '0')}_${files[i].name}`, await fileBlob(files[i].id));
+      zip.file(`${no}_${files[i].use ? '' : '参考_'}${String(i + 1).padStart(2, '0')}_${files[i].name}`, await fileBlob(files[i].id));
     }
     return { name: `${no}_写真.zip`, data: await zip.generateAsync({ type: 'base64' }) };
   }
@@ -1335,13 +1412,14 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
   async function apiGetPhotoFiles(no) {
     const folderId = await getFolderIdForNo(no);
     if (!folderId) throw new Error('写真フォルダが見つかりません');
-    const files = await sortedImageFiles(folderId);
+    const files = await productPhotos(folderId);
     if (!files.length) throw new Error('写真がありません');
     const out = [];
     for (let i = 0; i < files.length; i++) {
       const b = await fileBlob(files[i].id);
-      out.push(new File([b], `${no}_${String(i + 1).padStart(2, '0')}.jpg`, { type: b.type || 'image/jpeg' }));
+      out.push(Object.assign(new File([b], `${no}_${String(i + 1).padStart(2, '0')}.jpg`, { type: b.type || 'image/jpeg' }), { photoId: files[i].id, use: files[i].use }));
     }
+    out.saved = files.saved; // 順番を決めてあるか
     return out;
   }
 
@@ -1509,9 +1587,9 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
     unlocked,
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, loginLeft: loginLeft, setupSheets: setupSheets, onLoginNeeded: null,
     apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiListInbox, apiClaimInbox, apiInboxFiles, apiInboxError, apiInboxRetry, apiDeleteInbox, apiReserveNo, apiReleaseNo, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
-    apiMarkListed, apiApprove, apiMarkOldListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiPrefetchPhotos, apiAddPhotos, apiGetRefPhotos, apiAddRefPhotos, apiDeleteRefPhoto, apiUseRefAsListing, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
+    apiMarkListed, apiApprove, apiMarkOldListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiPrefetchPhotos, apiSavePhotoOrder, apiFitTitle, apiAddPhotos, apiGetRefPhotos, apiAddRefPhotos, apiDeleteRefPhoto, apiUseRefAsListing, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
     getSettings, auctownProblems, buildAuctownCsv, loadCategories, matchCategory, autoCategory,
-    _test: { colL, toNum, yen, folderName, parseJsonLoose, addHistoryText, isTrue }
+    _test: { cutTitle, colL, toNum, yen, folderName, parseJsonLoose, addHistoryText, isTrue }
   };
   window.API = API;
 })();
