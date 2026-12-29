@@ -74,6 +74,30 @@ const login = (pw, next, ip = '1.1.1.1') => worker.fetch(req('/__login', { metho
   r = await worker.fetch(req('/gemini-api/v1beta/models/gemini-x:generateContent', { method: 'POST', headers: { ...hdr, 'CF-Connecting-IP': '4.4.4.4' }, body: '{}' }), env); assert.strictEqual(r.status, 502);
   ok('中継：Gemini に届かないときは502で返す');
 
+  // 参考サイトの中継：ログインした人だけ・画像とページだけ・内部の住所には行かない（移った先も確かめる）
+  { const ref = (url, h = hdr, ip = '5.5.5.5') => worker.fetch(req('/ref-fetch', { method: 'POST', headers: { ...h, 'CF-Connecting-IP': ip }, body: JSON.stringify({ url }) }), env);
+    const seen = []; const pages = {
+      'https://shop.example.com/a.jpg': () => new Response('IMG', { headers: { 'Content-Type': 'image/jpeg' } }),
+      'https://shop.example.com/p': () => new Response('<html>', { headers: { 'Content-Type': 'text/html; charset=EUC-JP', 'Set-Cookie': 'x=1' } }),
+      'https://shop.example.com/svg': () => new Response('<svg>', { headers: { 'Content-Type': 'image/svg+xml' } }),
+      'https://shop.example.com/go': () => new Response(null, { status: 302, headers: { Location: '/a.jpg' } }),
+      'https://shop.example.com/in': () => new Response(null, { status: 302, headers: { Location: 'http://169.254.169.254/meta' } }),
+      'https://shop.example.com/loop': () => new Response(null, { status: 302, headers: { Location: '/loop' } }),
+      'https://shop.example.com/ng': () => new Response('no', { status: 403 }),
+      'https://shop.example.com/big': () => new Response(new Uint8Array(13 * 1024 * 1024), { headers: { 'Content-Type': 'image/png' } }) };
+    global.fetch = async (u, o) => { seen.push(u); assert(!JSON.stringify(o.headers).includes('ya_pass'), 'Cookie を外へ渡さない'); return pages[u](); };
+    assert.strictEqual((await ref('https://shop.example.com/a.jpg', {})).status, 401);
+    r = await ref('https://shop.example.com/a.jpg'); assert.deepStrictEqual([r.status, r.headers.get('X-Ref-Kind'), await r.text()], [200, 'image', 'IMG']);
+    r = await ref('https://shop.example.com/go'); assert.strictEqual(r.headers.get('X-Ref-Url'), 'https://shop.example.com/a.jpg');
+    r = await ref('https://shop.example.com/p'); assert.deepStrictEqual([r.headers.get('Content-Type'), r.headers.get('X-Ref-Charset'), r.headers.get('Set-Cookie')], ['application/octet-stream', 'euc-jp', null], 'ページは表示されない形で返す');
+    seen.length = 0;
+    for (const u of ['http://127.0.0.1/', 'http://localhost/', 'http://[::1]/', 'http://10.0.0.1/', 'http://a.internal/', 'https://u:p@shop.example.com/', 'https://shop.example.com:8080/', 'file:///etc/passwd', 'javascript:1', '', 'http://2130706433/']) assert.strictEqual((await ref(u)).status, 400, u);
+    assert.strictEqual(seen.length, 0, '読めない住所には取りに行かない');
+    for (const [p, st] of [['in', 400], ['loop', 400], ['ng', 502], ['svg', 415], ['big', 413]]) assert.strictEqual((await ref('https://shop.example.com/' + p)).status, st, p);
+    let l; for (let i = 0; i < 61; i++) l = await ref('https://shop.example.com/a.jpg', hdr, '6.6.6.6'); assert.strictEqual(l.status, 429);
+    assert.strictEqual((await worker.fetch(req('/ref-fetch', { headers: hdr }), env)).status, 404); }
+  ok('参考サイトの中継（画像・ページだけ、内部の住所・大きすぎ・回数を止める）');
+
   // 総当たり：10回まちがえたら止まる（正しいパスワードでも止まる）
   const t0 = Date.now(); let st = 0;
   for (let i = 0; i < 10; i++) st = (await login('wrong', '/', '9.9.9.9')).status;

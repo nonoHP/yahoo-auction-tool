@@ -111,6 +111,17 @@ try{if(location.hostname==='nonohp.github.io'){
   #dThumbs .ph.ref img { opacity:.55; }
   #dThumbs .ph .n { position:absolute; left:3px; top:3px; min-width:20px; height:20px; border-radius:10px; background:var(--main); color:#fff; font-size:12px; font-weight:bold; display:flex; align-items:center; justify-content:center; pointer-events:none; }
   #dThumbs .ph.dropL { box-shadow:-4px 0 0 var(--main); } #dThumbs .ph.dropR { box-shadow:4px 0 0 var(--main); }
+  .fmt { display:flex; align-items:center; gap:8px; margin:6px 0 2px; font-size:14px; } .fmt input { width:20px; height:20px; margin:0; }
+  .shipChips .chip { font-size:13px; padding:6px 10px; }
+  .drop { border:2px dashed #b9c4d3; border-radius:10px; padding:14px 10px; text-align:center; color:var(--sub); font-size:13px; margin:8px 0; }
+  body.dragRef .drop { border-color:var(--main); background:#eaf3ff; color:var(--main); font-weight:bold; }
+  .cands { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .cands img { width:84px; height:84px; object-fit:contain; background:#fff; border:1px solid var(--line); border-radius:6px; cursor:pointer; }
+  .cands img.done { opacity:.35; pointer-events:none; }
+  .quick { position:fixed; inset:0; z-index:65; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; padding:16px; }
+  .quick > div { background:#fff; border-radius:14px; padding:18px; width:min(440px,100%); max-height:100%; overflow-y:auto; }
+  .quick .btn { width:100%; margin-top:10px; text-align:left; padding:14px; } .quick .btn.did::after { content:' ✓'; color:var(--ok); font-weight:bold; }
+  .quick .btn.end { background:var(--ok); color:#fff; font-weight:bold; }
   .flag { display:inline-block; background:#fff1d6; color:#8a5200; border-radius:6px; padding:3px 8px; font-size:12px; font-weight:bold; margin:6px 6px 0 0; }
   /* 広い画面：左に一覧、右に中身 */
   @media (min-width:1000px) {
@@ -125,7 +136,6 @@ try{if(location.hostname==='nonohp.github.io'){
     body.split #viewDetail > .card { margin-top:0 !important; }
     body.split .dCols { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); gap:0 12px; align-items:start; }
     body.split .dCol { display:block; min-width:0; }
-    body.split #dDesc { height:max(320px, calc(100vh - 470px)); }
   }
   .history { font-size:13px; white-space:pre-wrap; color:#444; background:#fafafa; border-radius:8px; padding:8px; margin-top:8px; }
   .copyline { display:flex; gap:6px; align-items:center; }
@@ -311,7 +321,7 @@ try{if(location.hostname==='nonohp.github.io'){
         <label class="lb">説明文の型（「自動」ならAIが選ぶ）</label>
         <div class="chips" id="tplChips"></div>
         <div class="grid2">
-          <div><label class="lb">開始価格（円）</label><input type="number" id="startPrice"></div>
+          <div><label class="lb">開始価格（円。入れるとオークション形式）</label><input type="number" id="startPrice"></div>
           <div><label class="lb">即決価格（円）</label><input type="number" id="buyPrice"></div>
         </div>
         <label class="lb">追加URL（Amazonの商品ページなど）</label>
@@ -361,8 +371,9 @@ try{if(location.hostname==='nonohp.github.io'){
     </div>
 
     <div class="card hidden" id="reviewBar">
-      <button class="btn main" onclick="okNext()" title="⌘＋Enter でも押せます">✓ 出品OKにして次へ</button>
-      <button class="btn" onclick="skipNext()">あとで</button>
+      <button class="btn main" id="btnOkNext" onclick="okNext()" title="⌘＋Enter でも押せます">✓ 出品OKにして次へ<span class="subl">あとでまとめて出品する</span></button>
+      <button class="btn" id="btnQuick" onclick="openQuick()">⚡ すぐ出品<span class="subl">AppTool で今すぐ1件</span></button>
+      <button class="btn" id="btnSkip" onclick="skipNext()">あとで</button>
       <span class="hint" style="margin:0" id="reviewLeft"></span>
     </div>
     <div class="dCols">
@@ -392,6 +403,18 @@ try{if(location.hostname==='nonohp.github.io'){
     <!-- 出品の項目 -->
     <div class="card">
       <h2>出品の項目</h2>
+      <div class="grid2">
+        <div><label class="lb" style="margin-top:0">即決価格（円）</label><input type="number" id="fBuy" oninput="listingDirty()"></div>
+        <div id="startBox"><label class="lb" style="margin-top:0">開始価格（円）</label><input type="number" id="fStart" oninput="listingDirty()"></div>
+      </div>
+      <label class="fmt"><input type="checkbox" id="fAuction" onchange="setAuction(this.checked, true)">オークション形式にする（開始価格から競り合う）</label>
+      <details>
+        <summary>価格をAIに提案してもらう</summary>
+        <p class="hint">「ヤフオク落札相場 ↗」を開いて、落札価格の部分をコピーして貼ると正確になります（空でも知識から推定します）。</p>
+        <textarea id="marketText" rows="3" placeholder="落札相場のページの文を貼る"></textarea>
+        <button class="btn wide" style="margin-top:8px" onclick="suggestPrice()">提案してもらう</button>
+        <div id="priceSuggest" class="hint"></div>
+      </details>
       <label class="lb">ヤフオクの商品の状態</label>
       <select id="fYCond" onchange="listingDirty()"></select>
       <label class="lb">カテゴリ（AIの案。ヤフオクで正しいか確かめてください）</label>
@@ -400,24 +423,20 @@ try{if(location.hostname==='nonohp.github.io'){
       <div class="copyline"><input type="text" id="fCatId" inputmode="numeric" placeholder="例：2084245309" oninput="listingDirty()"><button class="btn sm" onclick="findCatId()">候補</button></div>
       <div id="catCands"></div>
       <div class="grid2">
-        <div><label class="lb">開始価格（円）</label><input type="number" id="fStart" oninput="listingDirty()"></div>
-        <div><label class="lb">即決価格（円）</label><input type="number" id="fBuy" oninput="listingDirty()"></div>
-        <div><label class="lb">出品期間（日）</label><input type="number" id="fDuration" min="1" max="7" oninput="listingDirty()"></div>
+        <div><label class="lb">返品</label><select id="fReturn" onchange="setReturnText(this.value === '1'); listingDirty()"><option value="">返品不可</option><option value="1">返品可</option></select></div>
+        <div><label class="lb">送料の負担</label><select id="fShipPay" onchange="listingDirty(); toast('説明文の「②発送について」も合っているか見てください')"><option>出品者</option><option>落札者</option></select></div>
         <div><label class="lb">発送までの日数</label><select id="fShipDays" onchange="listingDirty()"></select></div>
+        <div><label class="lb">発送元（「設定」シートで変える）</label><div id="fFrom" style="padding:9px 0;font-size:14px"></div></div>
+        <div><label class="lb">個数</label><select id="fQty" onchange="listingDirty()"></select></div>
+        <div id="negoBox"><label class="lb">値下げ交渉</label><select id="fNego" onchange="listingDirty()"><option value="いいえ">受け付けない</option><option value="はい">受け付ける</option></select></div>
+        <div><label class="lb">出品期間（日）</label><input type="number" id="fDuration" min="2" max="7" oninput="listingDirty()"></div>
+        <div><label class="lb">終了する時刻</label><select id="fEnd" onchange="listingDirty()"></select></div>
+        <div><label class="lb">売れなかったとき自動で再出品</label><select id="fAuto" onchange="listingDirty()"></select></div>
       </div>
-      <button class="btn ok wide hidden" id="btnSaveListing" onclick="saveListing()" style="margin-top:10px">出品の項目を保存</button>
-    </div>
-    </div>
-    <div class="o5">
-    <!-- 参考画像（購入ページの写真など。出品用の写真とは別。出品文を作り直すときだけ AI に渡す） -->
-    <div class="card">
-      <div class="row" style="justify-content:space-between">
-        <h2 style="margin:0">参考画像（購入ページの写真など）</h2>
-        <button class="btn sm" onclick="document.getElementById('addRefPhotos').click()">＋ 足す</button>
-      </div>
-      <p style="font-size:12px;color:#777;margin:6px 0">商品名・型式・仕様の確認にだけ使います（状態・付属品の根拠にはしません）。足したあと「最初から作り直す」を押すと反映されます。出品にも使う写真は「出品用へ」で上の写真に移します。</p>
-      <input type="file" id="addRefPhotos" accept="image/*" multiple class="hidden">
-      <div class="thumbs" id="dRefThumbs"></div>
+      <label class="lb">発送方法（押して選ぶ）</label>
+      <div class="chips shipChips" id="fShip"></div>
+      <p class="hint">返品・送料・発送方法などは、オークタウンの ZIP にそのまま入ります。AppTool では「まとめてコピー」の文に入るので、見ながら選んでください。</p>
+      <button class="btn ok wide hidden" id="btnSaveListing" onclick="saveAll()" style="margin-top:10px">変更を保存</button>
     </div>
     </div>
     </div>
@@ -442,8 +461,8 @@ try{if(location.hostname==='nonohp.github.io'){
           <h2 style="margin:0">商品説明</h2>
           <button class="btn main" onclick="copyField('dDesc','商品説明')">コピー</button>
         </div>
-        <textarea id="dDesc" rows="14" oninput="onEdit()"></textarea>
-        <button class="btn ok wide hidden" id="btnSave" onclick="saveFinal()" style="margin-top:8px">手直しを保存</button>
+        <textarea id="dDesc" class="grow" rows="6" oninput="growText(this); onEdit()"></textarea>
+        <button class="btn ok wide hidden" id="btnSave" onclick="saveAll()" style="margin-top:8px">変更を保存</button>
       </div>
     </div>
     </div>
@@ -458,22 +477,27 @@ try{if(location.hostname==='nonohp.github.io'){
       <button class="btn wide" style="margin-top:8px" onclick="generate(true)">最初から作り直す</button>
     </div>
     </div>
+    <div class="o5">
+    <!-- 参考画像（購入ページの写真など。出品用の写真とは別。出品文を作り直すときだけ AI に渡す） -->
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">参考にするサイト・画像</h2>
+        <button class="btn sm" onclick="document.getElementById('addRefPhotos').click()">＋ ファイルから</button>
+      </div>
+      <p class="hint">商品名・型式・仕様の確認にだけ使います（状態・付属品の根拠にはしません）。</p>
+      <label class="lb">参考サイトのURL（メーカー・購入ページなど）</label>
+      <div class="copyline"><input type="text" id="refUrl" inputmode="url" placeholder="https://" onkeydown="if (event.key === 'Enter' && !event.isComposing) loadRefUrl()"><button class="btn sm main" onclick="loadRefUrl()">読み込む</button></div>
+      <div id="refMsg" class="hint"></div>
+      <div class="cands" id="refCands"></div>
+      <div class="drop">別のウィンドウのサイトから、画像をここへドラッグ<br>（この画面のどこに落としても入ります）</div>
+      <input type="file" id="addRefPhotos" accept="image/*" multiple class="hidden">
+      <div class="thumbs" id="dRefThumbs"></div>
+      <button class="btn wide" style="margin-top:10px" onclick="generate(true)">この参考で出品文を作り直す</button>
+    </div>
+    </div>
     <div class="o6">
-    <div class="card">
-      <button class="btn main wide" onclick="copyAll()">AppTool 用にまとめてコピー（タイトル・説明文・状態・カテゴリ・価格）</button>
-    </div>
-    <div class="card">
-      <details>
-        <summary>開始価格・即決価格をAIに提案してもらう</summary>
-        <p class="hint">「ヤフオク落札相場 ↗」を開いて、落札価格の部分をコピーして貼ると正確になります（空でも知識から推定します）。</p>
-        <textarea id="marketText" rows="3" placeholder="落札相場のページの文を貼る"></textarea>
-        <button class="btn wide" style="margin-top:8px" onclick="suggestPrice()">提案してもらう</button>
-        <div id="priceSuggest" class="hint"></div>
-      </details>
-    </div>
-
     <!-- 出品・再出品・落札 -->
-    <div class="card">
+    <div class="card" id="tradeCard">
       <h2>出品・再出品・落札</h2>
       <div id="tradeBox"></div>
       <div class="history hidden" id="dHistory"></div>
@@ -487,10 +511,7 @@ try{if(location.hostname==='nonohp.github.io'){
         <select id="eTemplate"></select>
         <label class="lb">商品情報・状態（手入力）</label>
         <textarea id="eCondition" rows="3"></textarea>
-        <div class="toggle"><input type="checkbox" id="eReturnable"><label for="eReturnable">返品可</label></div>
         <div class="toggle"><input type="checkbox" id="eSmartphone"><label for="eSmartphone">スマホ</label></div>
-        <label class="lb">追加URL</label>
-        <input type="text" id="eAddUrl">
         <div class="row" style="margin-top:10px">
           <button class="btn" onclick="saveInputs(false)">保存だけ</button>
           <button class="btn main" onclick="saveInputs(true)">保存して出品文を作り直す</button>
@@ -537,7 +558,7 @@ let STATE = {
   tab: '', side: 'home', current: null, opening: false,
   conditions: [], yahooConditions: [], shipDaysOptions: [], templates: [],
   titleMax: 65, discountRate: 0, hardToSell: 3,
-  items: [], filter: '確認待ち', cond: '', tpl: '自動', dirty: false, listingDirty: false
+  optDefaults: {}, returnTexts: {}, shipFrom: '', items: [], filter: '確認待ち', cond: '', tpl: '自動', dirty: false, listingDirty: false
 };
 let PHOTOS = [];
 // ヤフオクの画像の決まり（公式ヘルプ 2026-12-08 確認）：1枚5MBまで・JPEG・1商品10枚まで・長い辺1200pxを超えると縮小される
@@ -578,6 +599,12 @@ function showMsg(text, type) {
 function errText(e) { return (e && e.message) ? e.message : String(e); }
 function $(id) { return document.getElementById(id); }
 function yen(v) { return v === '' || v == null ? '—' : Number(v).toLocaleString() + '円'; }
+/** 開始価格があって即決と違えばオークション形式。なければ即決のみ */
+function isAuction(it) { return !!Number(it.startPrice) && Number(it.startPrice) !== Number(it.buyPrice); }
+function priceText(it) {
+  if (isAuction(it)) return `開始 ${yen(it.startPrice)}` + (it.buyPrice ? `・即決 ${yen(it.buyPrice)}` : '');
+  return it.buyPrice || it.startPrice ? `即決 ${yen(it.buyPrice || it.startPrice)}` : '価格なし';
+}
 function fillSelect(sel, options, value, blankLabel) {
   sel.innerHTML = '';
   if (blankLabel !== undefined) { const o = document.createElement('option'); o.value = ''; o.textContent = blankLabel; sel.appendChild(o); }
@@ -616,7 +643,7 @@ async function loadAll() {
     Object.assign(STATE, {
       conditions: init.conditions, yahooConditions: init.yahooConditions, shipDaysOptions: init.shipDaysOptions,
       templates: init.templates, titleMax: init.titleMax, discountRate: init.discountRate,
-      hardToSell: init.hardToSell, items: init.items
+      hardToSell: init.hardToSell, optDefaults: init.optDefaults || {}, returnTexts: init.returnTexts || {}, shipFrom: init.shipFrom || '', items: init.items
     });
     renderCondChips(); renderTplChips(); renderStatusChips(); renderList();
     loginState();
@@ -1193,8 +1220,7 @@ async function okNext() {
   showMsg(''); busy('保存しています...');
   const ahead = next ? call('apiGetItem', next.no).catch(() => null) : null;
   try {
-    if (STATE.dirty) { await call('apiSaveFinal', no, title, $('dDesc').value); STATE.dirty = false; }
-    if (STATE.listingDirty) { await call('apiUpdateListing', no, listingForm()); STATE.listingDirty = false; }
+    await saveEdits();
     await call('apiApprove', no, true);
     const it = STATE.items.find(x => x.no === no); if (it) it.status = '出品OK';
     cur.status = '出品OK';
@@ -1214,7 +1240,7 @@ function skipNext() {
 }
 document.addEventListener('keydown', ev => {
   if (ev.key !== 'Enter' || !(ev.metaKey || ev.ctrlKey) || ev.repeat || ev.isComposing) return;
-  if (SHOOT || $('viewDetail').classList.contains('hidden') || $('reviewBar').classList.contains('hidden') || $('overlay').classList.contains('show')) return;
+  if (SHOOT || document.querySelector('.quick, .picker') || $('viewDetail').classList.contains('hidden') || $('reviewBar').classList.contains('hidden') || $('overlay').classList.contains('show')) return;
   ev.preventDefault(); okNext();
 });
 
@@ -1333,10 +1359,10 @@ function renderList() {
     t.textContent = it.title ? `${it.title}（${it.len}文字${it.len > STATE.titleMax ? '・超過' : ''}）` : '出品文なし';
     if (it.len > STATE.titleMax) t.style.color = '#d33';
     c.append(top, t);
-    if (it.relistCount || it.startPrice) {
+    if (it.relistCount || it.startPrice || it.buyPrice) {
       const m = document.createElement('div'); m.className = 't';
       const parts = [];
-      if (it.startPrice) parts.push('開始 ' + yen(it.startPrice));
+      if (it.startPrice || it.buyPrice) parts.push(priceText(it));
       if (it.relistCount) parts.push(`再出品 ${it.relistCount}回` + (it.relistAt ? `（最終 ${it.relistAt}）` : ''));
       m.textContent = parts.join('　');
       if (it.relistCount >= STATE.hardToSell) { m.classList.add('hard'); m.textContent += '　売れにくい'; }
@@ -1345,7 +1371,7 @@ function renderList() {
     c.onclick = () => loadDetail(it.no);
     if (it.status === '生成済' || it.status === '出品OK') {
       const bar = document.createElement('div'); bar.className = 'row'; bar.style.marginTop = '8px';
-      [['① まとめコピー', () => quickCopy(it.no)], ['② 写真を送る', () => sharePhotos(it.no)], ['③ 出品した', () => quickListed(it.no)]].forEach(([label, fn]) => {
+      [['① まとめコピー', () => quickCopy(it.no)], ['② 写真を送る', () => sharePhotos(it.no)], ['③ 出品済みにする', () => quickListed(it.no)]].forEach(([label, fn]) => {
         const b = document.createElement('button'); b.textContent = label; b.className = 'small';
         b.onclick = ev => { ev.stopPropagation(); fn(); };
         bar.appendChild(b);
@@ -1397,7 +1423,7 @@ function itemFlags(it) {
   const f = [];
   if (!it.name || /不明/.test(it.name)) f.push('商品名が不明');
   if (!it.model || it.model === '不明') f.push('型式が不明');
-  if (!it.startPrice) f.push('開始価格が空');
+  if (!it.startPrice && !it.buyPrice) f.push('価格が空');
   if (!it.yahooCondition) f.push('商品の状態が未選択');
   if (!it.catId) f.push('カテゴリIDが空');
   return f;
@@ -1413,16 +1439,18 @@ function openDetail(item, keepPhotos) {
   const st = $('dStatus'); st.textContent = item.status; st.className = 'badge b-' + item.status;
 
   const links = $('dLinks'); links.innerHTML = '';
-  [['ヤフオク落札相場', item.yahooUrl], ['Google検索', item.prodUrl], ['写真フォルダ', item.folderUrl], ['追加URL', item.addUrl]]
+  [['ヤフオク落札相場', item.yahooUrl], ['Google検索', item.prodUrl], ['写真フォルダ', item.folderUrl], ['参考サイト', item.addUrl]]
     .forEach(([label, url]) => {
       if (!url || !/^https?:/.test(url)) return;
       const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.textContent = label + ' ↗';
       links.appendChild(a);
     });
 
-  $('dSum').textContent = [`開始 ${yen(item.startPrice)}`, `即決 ${yen(item.buyPrice)}`, item.yahooCondition || '状態 未選択', item.returnable ? '返品可' : '返品不可', item.category].filter(Boolean).join('　／　');
+  $('dSum').textContent = [isAuction(item) ? priceText(item) : priceText(item) + '（即決のみ）', item.yahooCondition || '状態 未選択', item.returnable ? '返品可' : '返品不可', item.category].filter(Boolean).join('　／　');
   const review = item.status === '生成済';
-  $('reviewBar').classList.toggle('hidden', !review);
+  $('reviewBar').classList.toggle('hidden', !item.hasGenerated || !(review || item.status === '出品OK'));
+  ['btnOkNext', 'btnSkip', 'reviewLeft'].forEach(id => $(id).classList.toggle('hidden', !review));
+  $('refUrl').value = item.addUrl; $('refMsg').textContent = ''; $('refCands').innerHTML = '';
   const fl = $('dFlags'); fl.innerHTML = '';
   if (review) itemFlags(item).forEach(t => { const e = document.createElement('span'); e.className = 'flag'; e.textContent = '⚠ ' + t; fl.appendChild(e); });
   const note = $('dNote'); note.textContent = item.note; note.classList.toggle('hidden', !item.note);
@@ -1431,7 +1459,7 @@ function openDetail(item, keepPhotos) {
   $('dTextArea').classList.toggle('hidden', !item.hasGenerated);
   $('dAiArea').classList.toggle('hidden', !item.hasGenerated);
   $('dTitle').value = item.title;
-  $('dDesc').value = item.desc;
+  $('dDesc').value = item.desc; growText($('dDesc'));
   $('btnSave').classList.add('hidden');
   $('instTitle').value = ''; $('instDesc').value = '';
   updateCount();
@@ -1441,7 +1469,7 @@ function openDetail(item, keepPhotos) {
   $('fCategory').value = item.category; growText($('fCategory'));
   $('fCatId').value = item.catId || '';
   $('catCands').innerHTML = '';
-  $('fStart').value = item.startPrice; $('fBuy').value = item.buyPrice; $('fDuration').value = item.duration;
+  fillListing(item);
   fillSelect($('fShipDays'), STATE.shipDaysOptions, item.shipDays, '（未選択）');
   $('btnSaveListing').classList.add('hidden');
 
@@ -1450,9 +1478,7 @@ function openDetail(item, keepPhotos) {
   // 商品の情報
   fillSelect($('eTemplate'), STATE.templates, item.template);
   $('eCondition').value = item.condition;
-  $('eReturnable').checked = item.returnable;
   $('eSmartphone').checked = item.smartphone;
-  $('eAddUrl').value = item.addUrl;
   $('dBasic').textContent = [item.name, item.model, item.maker, item.year].join(' / ');
   $('dSpec').textContent = item.spec;
 
@@ -1473,10 +1499,9 @@ function renderTrade(item) {
   if (item.relistCount >= STATE.hardToSell) { const w = p(`再出品が${item.relistCount}回になりました。値下げ・まとめ売り・処分を検討する目安です。`); w.className = 'hard'; add(w); }
 
   const s = item.status;
-  if (s === '生成済') add(btn('出品OK（中身を確認した。オークタウンの ZIP に入る）', 'main wide', () => approve(true)));
   if (s === '出品OK') { add(p('出品OK です。一覧の「出品待ち」から ZIP にしてオークタウンに上げます。')); add(btn('確認待ちに戻す', 'sm', () => approve(false))); }
-  if (s === '解析済' || s === '生成済' || s === '出品OK' || s === 'エラー') {
-    add(btn('出品した（AppTool などで出した。出品済みにする）', 'wide', () => markListed(true)));
+  if (s === '解析済' || s === 'エラー') {
+    add(btn('出品済みにする（もうヤフオクに出してある）', 'wide', () => markListed(true)));
   }
   if (s === '出品済') {
     const row = document.createElement('div'); row.className = 'grid2';
@@ -1486,16 +1511,17 @@ function renderTrade(item) {
   }
   if (s === '未落札') {
     const rate = STATE.discountRate;
-    const suggest = item.startPrice && rate ? Math.max(1, Math.floor(Number(item.startPrice) * (100 - rate) / 100 / 10) * 10) : '';
+    const auc = isAuction(item), base = auc ? item.startPrice : (item.buyPrice || item.startPrice); // 即決のみなら、即決価格を下げる
+    const suggest = base && rate ? Math.max(1, Math.floor(Number(base) * (100 - rate) / 100 / 10) * 10) : '';
     const g = document.createElement('div'); g.className = 'grid2';
     const a = document.createElement('div'); a.innerHTML = '<label class="lb">新しい開始価格（円）</label>';
-    const inS = document.createElement('input'); inS.type = 'number'; inS.id = 'rStart'; inS.value = suggest; inS.placeholder = item.startPrice || '';
+    const inS = document.createElement('input'); inS.type = 'number'; inS.id = 'rStart'; inS.value = auc ? suggest : ''; a.classList.toggle('hidden', !auc); inS.placeholder = item.startPrice || '';
     a.appendChild(inS);
     const b = document.createElement('div'); b.innerHTML = '<label class="lb">新しい即決価格（円）</label>';
-    const inB = document.createElement('input'); inB.type = 'number'; inB.id = 'rBuy'; inB.placeholder = item.buyPrice || '空なら据え置き';
+    const inB = document.createElement('input'); inB.type = 'number'; inB.id = 'rBuy'; inB.value = auc ? '' : suggest; inB.placeholder = item.buyPrice || '空なら据え置き';
     b.appendChild(inB);
     g.append(a, b);
-    if (suggest) add(p(`今の開始価格 ${yen(item.startPrice)} → ${rate}%下げると ${yen(suggest)}（空にすると据え置き）`));
+    if (suggest) add(p(`今の${auc ? '開始' : '即決'}価格 ${yen(base)} → ${rate}%下げると ${yen(suggest)}（空にすると据え置き）`));
     add(g);
     add(btn('再出品した', 'ok wide', () => relist()));
     add(btn('落札された', '', () => askSold()));
@@ -1511,10 +1537,11 @@ function renderTrade(item) {
   const h = $('dHistory');
   h.textContent = item.history ? '履歴\n' + item.history : '';
   h.classList.toggle('hidden', !item.history);
+  $('tradeCard').classList.toggle('hidden', !box.children.length && !item.history);
 }
 
 /** 入力欄を、中身が全部見える高さにする */
-function growText(el) { el.style.height = 'auto'; el.style.height = (el.scrollHeight + el.offsetHeight - el.clientHeight) + 'px'; }
+function growText(el) { const y = window.scrollY; el.style.height = 'auto'; el.style.height = (el.scrollHeight + el.offsetHeight - el.clientHeight) + 'px'; if (window.scrollY !== y) window.scrollTo(0, y); }
 function growAll() { document.querySelectorAll('textarea.grow').forEach(el => { if (el.offsetParent) growText(el); }); }
 window.addEventListener('resize', growAll);
 function titleLen() { return [...$('dTitle').value.trim()].length; }
@@ -1572,13 +1599,20 @@ function setDeal(d) {
   const no = STATE.current.no;
   withItem('記録しています...', () => call('apiSetDeal', no, d), d + 'にしました');
 }
+const SHIP_WAYS = ['ゆうパケット', 'ゆうパック', 'ゆうパケットポストmini', 'ゆうパケットプラス', 'ネコポス', 'ネコ宅急便コンパクト', 'ネコ宅急便'];
 function listingText(f) {
+  const opt = k => Object.assign({}, STATE.optDefaults, f.opts)[k] || '';
   return [
     '【タイトル】', String(f.title || '').trim(), '',
     '【商品の状態】', f.yahooCondition || '（未選択）',
     '【カテゴリ】', f.category || '（未入力）',
-    '【開始価格】', f.startPrice || '（未入力）', '【即決価格】', f.buyPrice || '（なし）',
-    '【出品期間】', (f.duration || '') + '日', '【発送までの日数】', f.shipDays || '',
+    ...(isAuction(f) ? ['【販売形式】', 'オークション', '【開始価格】', f.startPrice, '【即決価格】', f.buyPrice || '（なし）']
+      : ['【販売形式】', '即決のみ（定額）', '【即決価格】', f.buyPrice || f.startPrice || '（未入力）']),
+    '【個数】', opt('個数'), '【返品】', f.returnable ? '返品可' : '返品不可',
+    ...(isAuction(f) ? [] : ['【値下げ交渉】', opt('値下げ交渉') === 'はい' ? '受け付ける' : '受け付けない']),
+    '【送料】', opt('送料負担') + 'の負担', '【発送方法】', SHIP_WAYS.filter(k => opt(k) === 'はい').join('・') || '（未選択）',
+    '【発送元】', STATE.shipFrom, '【発送までの日数】', f.shipDays || '',
+    '【出品期間】', (f.duration || '') + '日', '【終了する時刻】', opt('終了時間') + '時', '【自動再出品】', opt('自動再出品') + '回',
     '', '【説明文】', f.desc || ''
   ].join('\n');
 }
@@ -1648,6 +1682,7 @@ function openPicker(no) {
 }
 async function quickListed(no) {
   busy('記録しています...');
+  if (!confirm(`${no} を出品済みにします。ヤフオクに出し終わりましたか？`)) { busy(''); return; }
   try { await call('apiMarkListed', no, true); delete SHARE[no]; await refreshList(); toast(no + ' を出品済にしました'); } catch (e) { showMsg(errText(e)); }
   busy('');
 }
@@ -1684,7 +1719,7 @@ async function findCatId() {
     m.forEach(c => {
       const b = document.createElement('button'); b.className = 'btn sm'; b.style.cssText = 'display:block;width:100%;text-align:left;margin-top:6px;white-space:normal';
       b.textContent = `${c.path}（${c.id}）`;
-      b.onclick = () => { $('fCatId').value = c.id; $('fCategory').value = c.path; growText($('fCategory')); box.innerHTML = ''; listingDirty(); toast('選びました。「出品の項目を保存」を押してください'); };
+      b.onclick = () => { $('fCatId').value = c.id; $('fCategory').value = c.path; growText($('fCategory')); box.innerHTML = ''; listingDirty(); toast('選びました'); };
       box.appendChild(b);
     });
   } catch (e) { box.innerHTML = ''; showMsg(errText(e)); }
@@ -1761,12 +1796,6 @@ async function markZippedListed() {
   } catch (e) { showMsg(errText(e)); }
   busy('');
 }
-function copyAll() {
-  copyText(listingText({
-    title: $('dTitle').value, yahooCondition: $('fYCond').value, category: $('fCategory').value,
-    startPrice: $('fStart').value, buyPrice: $('fBuy').value, duration: $('fDuration').value, shipDays: $('fShipDays').value, desc: $('dDesc').value
-  }));
-}
 function copyText(text) {
   const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
   let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
@@ -1777,36 +1806,115 @@ async function suggestPrice() {
   const no = STATE.current.no;
   busy('AIが価格を考えています...');
   try {
-    const r = await call('apiSuggestPrice', no, $('marketText').value);
+    const r = await call('apiSuggestPrice', no, $('marketText').value, $('fAuction').checked);
     $('fStart').value = r.startPrice; $('fBuy').value = r.buyPrice; listingDirty();
-    $('priceSuggest').textContent = `提案：開始 ${yen(r.startPrice)}・即決 ${yen(r.buyPrice)}。${r.reason}（「出品の項目を保存」で確定）`;
+    $('priceSuggest').textContent = `提案：${priceText(r)}。${r.reason}`;
   } catch (e) { showMsg(errText(e)); }
   busy('');
 }
 
-function saveFinal() {
+/** 手直し（文・出品の項目）のうち、変えたものだけ保存する */
+async function saveEdits() {
   const no = STATE.current.no;
-  withItem('保存しています...', () => call('apiSaveFinal', no, $('dTitle').value.trim(), $('dDesc').value), '保存しました');
+  if ($('fAuction').checked && !(Number($('fStart').value) > 0)) throw new Error('オークション形式にするときは、開始価格を入れてください（即決だけで売るなら、チェックを外してください）');
+  if (STATE.dirty) { await call('apiSaveFinal', no, $('dTitle').value.trim(), $('dDesc').value); STATE.dirty = false; }
+  if (STATE.listingDirty) { await call('apiUpdateListing', no, listingForm()); STATE.listingDirty = false; }
+}
+function saveAll() {
+  const no = STATE.current.no;
+  return withItem('保存しています...', async () => { await saveEdits(); return call('apiGetItem', no); }, '保存しました');
+}
+/** 出品の項目を画面に出す */
+let SHIP_ON = [];
+function fillListing(item) {
+  const o = Object.assign({}, STATE.optDefaults, item.opts), auc = isAuction(item);
+  $('fBuy').value = item.buyPrice || (auc ? '' : item.startPrice); $('fStart').value = auc ? item.startPrice : '';
+  $('fAuction').checked = auc; setAuction(auc);
+  $('fDuration').value = item.duration; $('fReturn').value = item.returnable ? '1' : '';
+  const nums = (id, from, to, unit, v) => {
+    const el = $(id); el.innerHTML = '';
+    for (let n = from; n <= to; n++) { const x = document.createElement('option'); x.value = n; x.textContent = n + unit; el.appendChild(x); }
+    el.value = v; if (el.selectedIndex < 0) el.selectedIndex = 0;
+  };
+  nums('fQty', 1, 9, '個', o['個数'] || 1); nums('fEnd', 0, 23, '時', o['終了時間'] || 22); nums('fAuto', 0, 3, '回', o['自動再出品'] || 0);
+  $('fNego').value = o['値下げ交渉'] === 'はい' ? 'はい' : 'いいえ'; $('fShipPay').value = o['送料負担'] || '出品者';
+  $('fFrom').textContent = STATE.shipFrom || '（未設定）';
+  SHIP_ON = SHIP_WAYS.filter(k => o[k] === 'はい'); drawShip();
+}
+function drawShip() {
+  const box = $('fShip'); box.innerHTML = '';
+  SHIP_WAYS.forEach(k => {
+    const b = document.createElement('button'); b.className = 'chip' + (SHIP_ON.includes(k) ? ' on' : ''); b.textContent = k;
+    b.onclick = () => { SHIP_ON = SHIP_ON.includes(k) ? SHIP_ON.filter(x => x !== k) : SHIP_ON.concat(k); drawShip(); listingDirty(); };
+    box.appendChild(b);
+  });
+}
+function setAuction(on, byHand) {
+  $('startBox').classList.toggle('hidden', !on); $('negoBox').classList.toggle('hidden', on); // 値下げ交渉は即決のみのときだけ使える
+  if (!byHand) return;
+  if (!on && !$('fBuy').value) $('fBuy').value = $('fStart').value;
+  if (on) $('fStart').focus();
+  listingDirty();
+}
+/** 返品の可否を変えたら、説明文の③も合わせて差しかえる */
+function setReturnText(ok) {
+  const text = ok ? STATE.returnTexts.ok : STATE.returnTexts.ng, d = $('dDesc').value, re = /(③返品[^\n]*\n)[\s\S]*?(\n+④)/;
+  if (!text || !re.test(d)) { toast('説明文の「③返品に関して」は、手で直してください'); return; }
+  $('dDesc').value = d.replace(re, (_, a, b) => a + text + b); growText($('dDesc')); onEdit();
+  toast('説明文の「③返品に関して」も直しました');
 }
 function listingForm() {
-  return { yahooCondition: $('fYCond').value, category: $('fCategory').value.replace(/\s*\n\s*/g, ' ').trim(), startPrice: $('fStart').value,
-    buyPrice: $('fBuy').value, duration: $('fDuration').value, shipDays: $('fShipDays').value, catId: $('fCatId').value.trim() };
+  const auc = $('fAuction').checked, opts = { '個数': $('fQty').value, '終了時間': $('fEnd').value, '値下げ交渉': auc ? 'いいえ' : $('fNego').value, '自動再出品': $('fAuto').value, '送料負担': $('fShipPay').value };
+  SHIP_WAYS.forEach(k => { opts[k] = SHIP_ON.includes(k) ? 'はい' : 'いいえ'; });
+  return { yahooCondition: $('fYCond').value, category: $('fCategory').value.replace(/\s*\n\s*/g, ' ').trim(), startPrice: auc ? $('fStart').value : '',
+    buyPrice: $('fBuy').value, duration: $('fDuration').value, shipDays: $('fShipDays').value, catId: $('fCatId').value.trim(),
+    returnable: $('fReturn').value === '1', opts: opts };
 }
-function saveListing() {
+// ---------- すぐ出品（AppTool で今すぐ1件） ----------
+async function openQuick() {
   const no = STATE.current.no;
-  withItem('保存しています...', () => call('apiUpdateListing', no, listingForm()), '出品の項目を保存しました');
+  if (titleLen() > STATE.titleMax) { await fitTitleNow(); if (titleLen() <= STATE.titleMax) showMsg('タイトルが長すぎたので縮めました。よければ、もう一度「すぐ出品」を押してください。', 'info'); return; }
+  if ((STATE.dirty || STATE.listingDirty) && !(await saveAll())) return;
+  const it = STATE.current;
+  const ov = document.createElement('div'); ov.className = 'quick'; const box = document.createElement('div'); ov.appendChild(box);
+  const h = document.createElement('b'); h.textContent = `⚡ すぐ出品　${no} ${it.name}`;
+  const p = document.createElement('p'); p.className = 'hint'; p.textContent = `${priceText(it)}。上から順に押します。出品のボタンは AppTool の中で押してください（このツールから自動では出せません）。`;
+  box.append(h, p);
+  const step = (label, cls, fn) => { const b = document.createElement('button'); b.className = 'btn ' + cls; b.textContent = label; b.onclick = () => fn(b); box.appendChild(b); };
+  let share = false; try { share = !!(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.jpg', { type: 'image/jpeg' })] })); } catch (e) {}
+  step('1. 出品文をまとめてコピー（AppTool に貼る）', '', b => { copyText(listingText(it)); b.classList.add('did'); });
+  step(share ? '2. 写真を AppTool に送る' : '2. 写真をダウンロードする', '', async b => { if (share) await sharePhotos(no); else await downloadZip(); b.classList.add('did'); });
+  step('3. 出品できた → 出品済みにして次へ', 'end', () => { ov.remove(); quickDone(no); });
+  step('閉じる（まだ出品していない）', '', () => ov.remove());
+  document.body.appendChild(ov);
+}
+async function quickDone(no) {
+  const next = nextReview(no);
+  busy('記録しています...');
+  try {
+    await call('apiMarkListed', no, true); delete SHARE[no];
+    const it = STATE.items.find(x => x.no === no); if (it) it.status = '出品済';
+    STATE.current.status = '出品済'; refreshList().catch(() => {});
+    if (next) await loadDetail(next.no); else { STATE.current = null; showTab('home'); }
+    toast(no + ' を出品済みにしました');
+  } catch (e) { showMsg(errText(e)); }
+  busy('');
+}
+async function keepListing() {
+  if (STATE.listingDirty) { await call('apiUpdateListing', STATE.current.no, listingForm()); STATE.listingDirty = false; }
+  const u = $('refUrl').value.trim(); if (u !== (STATE.current.addUrl || '')) await call('apiSetAddUrl', STATE.current.no, u);
 }
 function generate(confirmFirst) {
   if (confirmFirst && !confirm('今の出品文（手直し・AI修正も）を消して作り直します。よろしいですか？')) return;
   const no = STATE.current.no;
-  withItem('出品文を作っています（30秒〜1分）...', () => call('apiGenerate', no), '作成しました');
+  withItem('出品文を作っています（30秒〜1分）...', async () => { await keepListing(); return call('apiGenerate', no); }, '作成しました');
 }
 function refine() {
   const ti = $('instTitle').value.trim(), di = $('instDesc').value.trim();
   if (!ti && !di) { showMsg('直す指示を入れてください。'); return; }
   if (STATE.dirty && !confirm('保存していない手直しがあります。手直しは消えますがよろしいですか？')) return;
   const no = STATE.current.no;
-  withItem('AIが直しています...', () => call('apiRefine', no, ti, di), '直しました');
+  withItem('AIが直しています...', async () => { await keepListing(); return call('apiRefine', no, ti, di); }, '直しました');
 }
 function markListed(flag) {
   if (!guardUnsaved()) return;
@@ -1841,11 +1949,12 @@ function saveInputs(regen) {
   const inputs = {
     template: $('eTemplate').value,
     condition: $('eCondition').value,
-    returnable: $('eReturnable').checked,
+    returnable: $('fReturn').value === '1',
     smartphone: $('eSmartphone').checked,
-    addUrl: $('eAddUrl').value.trim()
+    addUrl: $('refUrl').value.trim()
   };
   withItem(regen ? '保存して作り直しています（30秒〜1分）...' : '保存しています...', async () => {
+    await keepListing();
     const it = await call('apiUpdateInputs', no, inputs);
     return regen ? call('apiGenerate', no) : it;
   }, regen ? '作り直しました' : '保存しました');
@@ -1888,18 +1997,122 @@ function renderRefPhotos(list) {
     th.appendChild(w);
   });
 }
-$('addRefPhotos').addEventListener('change', async (ev) => {
+/** よそのサイトの画像・ページを、サイトの裏側（Worker）を通して読む */
+async function fetchRef(url) {
+  const res = await fetch('/ref-fetch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: url }) });
+  if (!res.ok) throw new Error((await res.text()).slice(0, 100) || `読めませんでした（${res.status}）`);
+  return { kind: res.headers.get('X-Ref-Kind'), url: res.headers.get('X-Ref-Url') || url, charset: res.headers.get('X-Ref-Charset') || '', type: res.headers.get('Content-Type'), buf: await res.arrayBuffer() };
+}
+/** 通販サイトの小さい画像のURLを、大きい画像のURLにする（分かるものだけ） */
+function bigImageUrl(u) { return /(media-amazon|ssl-images-amazon)\.com/.test(u) ? u.replace(/\._[^/]*_(?=\.[a-z]+$)/i, '') : u; }
+async function refImageFile(url) {
+  if (/^data:image\//.test(url)) { const b = await (await fetch(url)).blob(); return new File([b], 'ref.jpg', { type: b.type }); }
+  const big = bigImageUrl(url); let r = null;
+  if (big !== url) { try { r = await fetchRef(big); } catch (e) { /* 大きい画像がなければ元のURLで */ } }
+  if (!r || r.kind !== 'image') r = await fetchRef(url);
+  if (r.kind !== 'image') throw new Error('画像ではありませんでした');
+  return new File([r.buf], (r.url.split(/[?#]/)[0].split('/').pop() || 'ref').replace(/[^\w.-]/g, '').slice(-60) || 'ref.jpg', { type: r.type });
+}
+function decodePage(r) {
+  const head = new TextDecoder('latin1').decode(r.buf.slice(0, 4096)), m = head.match(/charset=["']?([\w-]+)/i);
+  for (const c of [r.charset, m && m[1], 'utf-8']) { if (c) { try { return new TextDecoder(c).decode(r.buf); } catch (e) {} } }
+}
+/** ページの中から、商品の写真らしい画像のURLを拾う */
+function pageImages(r) {
+  const doc = new DOMParser().parseFromString(decodePage(r), 'text/html'), out = [];
+  const add = u => {
+    if (!u) return;
+    try { u = new URL(String(u).trim(), r.url).href; } catch (e) { return; }
+    if (!/^https?:/.test(u) || /\.(svg|gif)([?#]|$)/i.test(u) || /(logo|icon|sprite|banner|btn|button|blank|spacer|pixel|loading|avatar)/i.test(u.split('/').pop())) return;
+    u = bigImageUrl(u); if (!out.includes(u)) out.push(u);
+  };
+  doc.querySelectorAll('meta[property="og:image"],meta[name="twitter:image"]').forEach(m => add(m.getAttribute('content')));
+  doc.querySelectorAll('script[type="application/ld+json"]').forEach(x => {
+    const walk = v => { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') { if (v.image) [].concat(v.image).forEach(i => add(typeof i === 'string' ? i : i && i.url)); if (v['@graph']) walk(v['@graph']); } };
+    try { walk(JSON.parse(x.textContent)); } catch (e) {}
+  });
+  doc.querySelectorAll('img').forEach(im => {
+    const set = im.getAttribute('srcset') || im.getAttribute('data-srcset');
+    add(im.getAttribute('data-old-hires') || im.getAttribute('data-original') || im.getAttribute('data-src') || (set && set.split(/,\s+/).pop().trim().split(/\s+/)[0]) || im.getAttribute('src'));
+  });
+  return out.slice(0, 30);
+}
+/** 参考サイトのURLを保存して、ページの写真を並べる（押すと参考画像に入る）。画像のURLなら、そのまま入れる */
+async function loadRefUrl() {
+  const url = $('refUrl').value.trim(), no = STATE.current.no, msg = $('refMsg'), box = $('refCands');
+  if (!/^https?:\/\//.test(url)) { msg.textContent = 'https:// から始まるURLを入れてください'; return; }
+  box.innerHTML = ''; msg.textContent = '読み込んでいます...';
+  const still = () => STATE.current && STATE.current.no === no;
+  try {
+    const r = await fetchRef(url);
+    if (!still()) return;
+    if (r.kind === 'image') { $('refUrl').value = STATE.current.addUrl || ''; msg.textContent = ''; await addRefFiles([new File([r.buf], 'ref.jpg', { type: r.type })]); return; }
+    await saveRefUrl(no, url);
+    const l = pageImages(r);
+    if (!still()) return;
+    msg.textContent = l.length ? 'URLを保存しました。使う写真を押すと、参考画像に入ります。' : 'URLを保存しました。ページから写真は見つかりませんでした。画像を直接ドラッグしてください。';
+    l.forEach(u => {
+      const im = document.createElement('img'); im.referrerPolicy = 'no-referrer'; im.src = u; im.loading = 'lazy';
+      im.onerror = () => im.remove(); im.onload = () => { if (im.naturalWidth < 150 || im.naturalHeight < 150) im.remove(); };
+      im.onclick = async () => { im.classList.add('done'); if (!(await addRefFrom(u))) im.classList.remove('done'); };
+      box.appendChild(im);
+    });
+  } catch (e) {
+    if (!still()) return;
+    let saved = true; try { await saveRefUrl(no, url); } catch (e2) { saved = false; }
+    msg.textContent = `このサイトの写真は読めませんでした（${errText(e)}）。画像を直接ドラッグするか、保存した画像を「ファイルから」で入れてください。` + (saved ? 'URLは保存したので、作り直すときに AI が文章を読みに行きます。' : 'URLも保存できませんでした。');
+  }
+}
+async function saveRefUrl(no, url) {
+  if (STATE.current.addUrl === url) return;
+  await call('apiSetAddUrl', no, url); if (STATE.current && STATE.current.no === no) STATE.current.addUrl = url;
+}
+async function addRefFrom(url) {
+  busy('画像を読み込んでいます...');
+  try { return await addRefFiles([await refImageFile(url)]); }
+  catch (e) { showMsg(`画像を読めませんでした（${errText(e)}）。画像を保存して「ファイルから」で入れてください。`); return false; }
+  finally { busy(''); }
+}
+// よそのウィンドウから画像を落とす。写真の並べ替え（VIEW.drag）や、文字の移動には手を出さない
+function refDrag(ev) {
+  if (SHOOT || VIEW.drag || !STATE.current || $('viewDetail').classList.contains('hidden') || document.querySelector('.quick, .picker')) return false;
+  const t = Array.from(ev.dataTransfer ? ev.dataTransfer.types : []);
+  return t.includes('Files') || t.includes('text/uri-list');
+}
+let dragOff = null;
+document.addEventListener('dragover', ev => {
+  if (!refDrag(ev)) return;
+  ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; document.body.classList.add('dragRef');
+  clearTimeout(dragOff); dragOff = setTimeout(() => document.body.classList.remove('dragRef'), 300);
+});
+document.addEventListener('drop', async ev => {
+  if (!refDrag(ev)) return;
+  ev.preventDefault(); document.body.classList.remove('dragRef');
+  const dt = ev.dataTransfer, files = Array.from(dt.files || []).filter(f => /^image\//.test(f.type));
+  const im = new DOMParser().parseFromString(dt.getData('text/html') || '', 'text/html').querySelector('img[src]');
+  const link = (dt.getData('text/uri-list') || '').split(/\r?\n/).find(l => /^https?:/.test(l)) || '';
+  if (files.length) { await addRefFiles(files); return; }
+  const src = im ? im.getAttribute('src') : '';
+  if (/^(https?:|data:image\/)/.test(src)) { await addRefFrom(src); return; }
+  if (link) { $('refUrl').value = link; await loadRefUrl(); return; }
+  toast('画像として読めませんでした');
+});
+$('addRefPhotos').addEventListener('change', (ev) => {
   const files = Array.from(ev.target.files || []);
   ev.target.value = '';
-  if (!files.length) return;
+  if (files.length) addRefFiles(files);
+});
+async function addRefFiles(files) {
   const no = STATE.current.no;
   busy(`参考画像${files.length}枚を足しています...`);
   try {
-    renderRefPhotos(await call('apiAddRefPhotos', no, await resizeAll(files)));
-    toast('参考画像を足しました。「最初から作り直す」で出品文に反映されます');
-  } catch (e) { showMsg(errText(e)); }
-  busy('');
-});
+    const list = await call('apiAddRefPhotos', no, await resizeAll(files));
+    if (STATE.current && STATE.current.no === no) renderRefPhotos(list);
+    toast('参考画像を足しました');
+    return true;
+  } catch (e) { showMsg(errText(e)); return false; }
+  finally { busy(''); }
+}
 async function deleteRefPhoto(p) {
   if (!confirm(`この参考画像を消しますか？（ドライブのゴミ箱に入ります）\n${p.name}`)) return;
   busy('消しています...');

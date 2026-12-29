@@ -64,6 +64,7 @@ function driveQuery(qs) {
 const geminiCalls = [];
 const seenPrompts = [];
 let expectUrlInfo = true;
+let findName = false, urlNg = false;
 let longTitle = '', shortTitles = []; // タイトルが長すぎるときの試験用
 function geminiAnswer(body) {
   const text = body.contents[0].parts[0].text;
@@ -89,6 +90,7 @@ function geminiAnswer(body) {
   if (text.includes('タイトルと商品説明文を作成')) {
     if (expectUrlInfo) assert(text.includes('・重さ：700g'), '追加URLの情報がプロンプトに入っていない');
     assert(text.includes(expectUrlInfo ? '通電・動作確認の範囲' : 'レンズのカビ'), '型の「状態に必ず書く項目」が入っていない');
+    if (findName && text.includes('# 先に特定すること')) return JSON.stringify({ productName: '見つけた品', model: 'ZZ-1', title: '【未使用】見つけた品★ZZ-1', description: '説明' });
     return JSON.stringify({ imei: '', title: '【未使用】テック★ポータブルモニター★PM-15\n★15.6インチ', description: '【本商品について】\nテスト', yahooCondition: '未使用', category: '家電 > モニター > 15インチ' });
   }
   throw new Error('想定外のプロンプト: ' + text.slice(0, 80));
@@ -106,7 +108,7 @@ global.fetch = async (url, opts = {}) => {
   if (u.host === 'generativelanguage.googleapis.com') {
     assert.strictEqual(opts.headers['x-goog-api-key'], 'KEY');
     const body = JSON.parse(opts.body);
-    return res(200, { candidates: [{ content: { parts: [{ text: geminiAnswer(body) }] } }] });
+    return res(200, { candidates: [Object.assign({ content: { parts: [{ text: geminiAnswer(body) }] } }, body.tools ? { urlContextMetadata: { urlMetadata: [{ urlRetrievalStatus: urlNg ? 'URL_RETRIEVAL_STATUS_ERROR' : 'URL_RETRIEVAL_STATUS_SUCCESS' }] } } : {})] });
   }
   assert.strictEqual(opts.headers.Authorization, 'Bearer TOKEN', 'トークンが付いていない: ' + url);
   if (u.host === 'sheets.googleapis.com') {
@@ -216,7 +218,7 @@ const ok = (label) => console.log('OK  ' + label);
   expectUrlInfo = false; geminiCalls.length = 0;
   const item3 = await API.apiRegisterItem({ images: [img(1)], condition: '中古', template: '自動', startPrice: '', buyPrice: '' });
   assert.strictEqual(geminiCalls.length, 1, 'Gemini は1回だけ');
-  assert.strictEqual(item3.startPrice, '1280'); assert.strictEqual(item3.buyPrice, '2480');
+  assert.strictEqual(item3.startPrice, '', '標準は即決のみ'); assert.strictEqual(item3.buyPrice, '2480');
   expectUrlInfo = true;
   ok('価格が空でも Gemini は1回（価格案もまとめて入る）');
 
@@ -405,6 +407,28 @@ const ok = (label) => console.log('OK  ' + label);
     ph = await API.apiDeletePhoto(it12.no, ids[0]); assert.deepStrictEqual([ph.length, ph.filter(p => p.use).length], [11, 2]);
     ph = await API.apiAddPhotos(it12.no, [img(1)]); assert.strictEqual(ph.filter(p => p.use).length, 3, '足した写真は空きに入る'); }
   ok('写真の順番・出品用10枚と参考の写真');
+
+  // 即決のみ・出品の項目
+  { const no = 'G0002', s = await API.getSettings(), base = { yahooCondition: '未使用', category: 'カテ', catId: '123', duration: '7', shipDays: '1～2日' };
+    let x = await API.apiUpdateListing(no, { ...base, startPrice: '', buyPrice: '5000', returnable: false, opts: { '個数': '2', '終了時間': '22', '値下げ交渉': 'はい', 'ゆうパック': 'いいえ', '関係ない列': 'x' } });
+    assert.deepStrictEqual([x.startPrice, x.buyPrice, x.returnable], ['', '5000', false]); assert.deepStrictEqual(x.opts, { '個数': '2', '値下げ交渉': 'はい', 'ゆうパック': 'いいえ' }, '共通の設定と違うものだけ残す');
+    assert.strictEqual((await API.apiListItems()).find(i => i.no === no).buyPrice, '5000');
+    const cell = (it, k) => { const [h, v] = API.buildAuctownCsv([{ ...it, desc: 'x', photos: [] }], s).split('\r\n').map(l => l.split(',')); return v[h.indexOf(k)]; };
+    assert.deepStrictEqual(['開始価格', '即決価格', '個数', '値下げ交渉', 'ゆうパック', 'ゆうパケット', '終了時間', '返品の可否'].map(k => cell(x, k)), ['5000', '5000', '2', 'はい', 'いいえ', 'はい', '22', '返品不可'], '即決のみ＝同じ金額');
+    assert.deepStrictEqual(API.auctownProblems({ ...x, desc: 'x' }, s), []);
+    x = await API.apiUpdateListing(no, { ...base, startPrice: '1000', buyPrice: '5000' });
+    assert.deepStrictEqual([cell(x, '開始価格'), cell(x, '値下げ交渉'), x.opts['個数']], ['1000', 'いいえ', '2'], 'オークション形式では値下げ交渉を使えない');
+    assert(API.auctownProblems({ ...x, startPrice: '', buyPrice: '' }, s).includes('価格がない')); }
+  ok('即決のみ（標準）・オークション形式・出品の項目がCSVに入る');
+
+  // 商品名が不明のとき、参考サイトから特定して台帳に入れる。URLを読めなければ知らせる
+  { const sh = sheets['2026'], row = sh.find(x => x && x[1] === 'G0002'), keep = row.slice(); row[2] = '不明'; row[3] = '不明';
+    await API.apiSetAddUrl('G0002', 'https://example.com/p'); findName = true;
+    let x = await API.apiGenerate('G0002'); assert.deepStrictEqual([x.name, x.model, x.note], ['見つけた品', 'ZZ-1', '']); assert(seenPrompts[seenPrompts.length - 1].includes('・重さ：700g'), 'URLの情報を渡す');
+    urlNg = true; x = await API.apiGenerate('G0002'); assert(/URLを読めなかった/.test(x.note), x.note); assert.strictEqual(x.name, '見つけた品', '分かっている名前は変えない');
+    assert(!seenPrompts[seenPrompts.length - 1].includes('読み込み失敗'), '失敗の文をAIに渡さない');
+    urlNg = false; findName = false; x = await API.apiGenerate('G0002'); assert.strictEqual(x.note, ''); sh[sh.indexOf(row)] = keep; }
+  ok('参考サイトから商品名を特定・URLを読めないときは知らせる');
 
   // 番号は撮った順：先に取った番号を使い、AI の終わる順が逆でも入れ替わらない。失敗しても「もう一度」で同じ番号
   { const r1 = await API.apiReserveNo(), r2 = await API.apiReserveNo(), r3 = await API.apiReserveNo();

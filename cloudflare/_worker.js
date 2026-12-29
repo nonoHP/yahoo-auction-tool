@@ -89,6 +89,57 @@ async function relayGemini(request, env, url) {
   return out;
 }
 
+/**
+ * 参考サイトの画像・ページを取ってくる中継（ブラウザからは、よそのサイトの画像を直接は読めないため）。ログインした人だけ。
+ * 画像はそのまま、ページは中身のバイト列を「表示されない形」で返す（画面側で画像のURLを拾う）。
+ */
+const REF_MAX = { image: 12 * 1024 * 1024, html: 4 * 1024 * 1024 };
+function refUrlOk(v) {
+  let u; try { u = new URL(v); } catch (e) { return null; }
+  if (!/^https?:$/.test(u.protocol) || u.username || u.password || u.port) return null;
+  const h = u.hostname.replace(/\.$/, '');
+  // 番号だけの住所・内部の名前には行かない
+  if (!/\.[a-z][a-z0-9-]*$/i.test(h) || /(^|\.)(localhost|local|internal|lan|home|arpa)$/i.test(h)) return null;
+  return u;
+}
+async function readUpTo(res, max) {
+  const parts = []; let size = 0;
+  const rd = res.body.getReader();
+  for (;;) {
+    const { done, value } = await rd.read();
+    if (done) break;
+    size += value.length;
+    if (size > max) { await rd.cancel(); return null; }
+    parts.push(value);
+  }
+  return new Blob(parts).arrayBuffer();
+}
+async function fetchRef(request) {
+  const ng = (m, s) => new Response(m, { status: s, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+  if (request.method !== 'POST') return ng('Not Found', 404);
+  if (limited('ref:' + ipOf(request), 60, 60 * 1000)) return ng('回数が多すぎます。少し待ってください', 429);
+  let u = refUrlOk(((await request.json().catch(() => null)) || {}).url);
+  if (!u) return ng('このURLは読めません', 400);
+  try {
+    const signal = AbortSignal.timeout(15000);
+    let res;
+    for (let i = 0; ; i++) {
+      res = await fetch(u.href, { redirect: 'manual', signal, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; RefImageReader/1.0)', Accept: 'text/html,image/webp,image/png,image/jpeg,*/*;q=0.5', 'Accept-Language': 'ja,en;q=0.5' } });
+      if (res.status < 300 || res.status >= 400 || !res.headers.get('Location')) break;
+      u = i < 4 ? refUrlOk(new URL(res.headers.get('Location'), u).href) : null; // 移った先も同じ決まりで確かめる
+      if (!u) return ng('このURLは読めません', 400);
+    }
+    if (!res.ok || !res.body) return ng(`相手のサイトに断られました（${res.status}）`, 502);
+    const type = (res.headers.get('Content-Type') || '').toLowerCase();
+    const img = (type.match(/^image\/(jpeg|jpg|png|webp|gif|avif)\b/) || [])[0];
+    if (!img && !/^(text\/html|application\/xhtml)/.test(type)) return ng('画像でもページでもありません', 415);
+    const body = await readUpTo(res, img ? REF_MAX.image : REF_MAX.html);
+    if (!body) return ng('大きすぎます', 413);
+    return new Response(body, { headers: { 'Content-Type': img || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Ref-Kind': img ? 'image' : 'html',
+      'X-Ref-Charset': ((type.match(/charset=["']?([a-z0-9_-]+)/) || [])[1] || ''), 'X-Ref-Url': u.href } });
+  } catch (e) { return ng('相手のサイトにつながりませんでした', 502); }
+}
+
 const html = (body, status = 200, extra = {}) =>
   new Response(body, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', ...extra } });
 
@@ -127,6 +178,7 @@ async function handle(request, env) {
     if ((request.method === 'GET' || request.method === 'HEAD') && PUBLIC_ASSET.test(url.pathname)) return env.ASSETS.fetch(request);
     if (!(await same(cookieOf(request), good))) return html(loginPage(''), 401);
     if (url.pathname.startsWith('/gemini-api/')) return relayGemini(request, env, url);
+    if (url.pathname === '/ref-fetch') return fetchRef(request);
     const asset = await env.ASSETS.fetch(request);
     const res = new Response(asset.body, asset);
     res.headers.set('Cache-Control', asset.ok ? 'private, no-cache' : 'no-store');
