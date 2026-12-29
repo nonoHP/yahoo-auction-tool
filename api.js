@@ -69,6 +69,7 @@
     ['発送日数の選択肢', '1～2日,2～3日,3～7日', '「発送までの日数」の選択肢（カンマ区切り。ヤフオクの画面に合わせて直す）'],
     ['発送日数の初期値', '1～2日', '新しく登録した商品の発送までの日数'],
     ['再出品の値下げ率', '10', '再出品するときに提案する値下げ（％）。0なら値下げしない'],
+    ['認証制限を付ける価格', '20000', '価格（円）がこれ以上の商品は「本人確認が済んだ人だけ入札できる」を標準で付ける。0なら付けない（1件ずつは詳細画面で変えられる）'],
     ['売れにくい目安', '3', '再出品がこの回数以上になったら一覧で赤く表示'],
     ['発送元の都道府県', '千葉県', 'オークタウンのCSVに入れる（例：東京都。「都道府県」まで書く）。空だとZIPを作れない'],
     ['発送元の市区町村', '', 'オークタウンのCSVに入れる（空でもよい）'],
@@ -301,6 +302,7 @@
       defaultShipDays: map['発送日数の初期値'],
       discountRate: Number(map['再出品の値下げ率']) || 0,
       hardToSell: Number(map['売れにくい目安']) || 3,
+      authFrom: Number(toNum(map['認証制限を付ける価格'])) || 0,
       defaultReturn: isTrue(String(map['返品可の初期値']).trim()),
       shipFromPref: String(map['発送元の都道府県'] || '').trim(),
       shipFromCity: String(map['発送元の市区町村'] || '').trim(),
@@ -893,7 +895,7 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: known(productName
       ready: true, loggedIn: true, hasKey: true,
       conditions: CONDITIONS, yahooConditions: YAHOO_CONDITIONS, shipDaysOptions: s.shipDaysOptions,
       templates: (await getTemplates()).map(t => t.name), titleMax: s.titleMax, discountRate: s.discountRate,
-      hardToSell: s.hardToSell, optDefaults: optDefaults(s), returnTexts: { ok: s.returnOk, ng: s.returnNg },
+      hardToSell: s.hardToSell, optDefaults: optDefaults(s), authFrom: s.authFrom, returnTexts: { ok: s.returnOk, ng: s.returnNg },
       shipFrom: s.shipFromPref + s.shipFromCity, items: await apiListItems()
     };
   }
@@ -1236,7 +1238,7 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: known(productName
     if (f.returnable !== undefined) cells[COL.RETURN] = !!f.returnable;
     const opts = Object.assign(parseOpts(r[COL.OPT - 1]), f.opts || {}, { '販売形式': toNum(f.startPrice) ? 'オークション' : '' });
     if (f.catByHand) opts['カテゴリ固定'] = 'はい';
-    cells[COL.OPT] = await optsText(opts);
+    cells[COL.OPT] = await optsText(opts, toNum(f.buyPrice) || toNum(f.startPrice));
     if (f.category && !cells[COL.CAT_ID]) { // 番号は画面に出さず、裏で決める
       const cat = await resolveCategory(f.category, r[COL.NAME - 1]);
       if (cat) { cells[COL.CATEGORY] = cat.path; cells[COL.CAT_ID] = cat.id; }
@@ -1651,7 +1653,7 @@ JSONのみで出力: {"startPrice": 数字か空欄, "buyPrice": 数字, "reason
   // オークタウンの「CSV形式でダウンロード」で取った本物のひな形（12/9）の列と値。画像・即決価格・市区町村は値があるときだけ足す
   const AUCTOWN_BASE = [
     ['個数', '1'], ['終了時間', '22'], ['送料負担', '出品者'], ['代金支払い', '先払い'], ['Yahoo!かんたん決済', 'はい'], ['かんたん取引', 'はい'],
-    ['商品代引', 'いいえ'], ['入札者評価制限', 'いいえ'], ['悪い評価の割合での制限', 'いいえ'], ['入札者認証制限', 'いいえ'],
+    ['商品代引', 'いいえ'], ['入札者評価制限', 'はい'], ['悪い評価の割合での制限', 'はい'], ['入札者認証制限', ''], // 評価の2つは全商品、認証は高い商品だけ（12/30 決定。authDefault）
     ['自動延長', 'はい'], ['早期終了', 'はい'], ['値下げ交渉', 'いいえ'], ['自動再出品', '3'], ['自動値下げ', 'いいえ'], ['送料固定', 'はい'],
     ['ネコポス', 'いいえ'], ['ネコ宅急便コンパクト', 'いいえ'], ['ネコ宅急便', 'いいえ'], ['ゆうパケット', 'いいえ'], ['ゆうパック', 'いいえ'],
     ['ゆうパケットポストmini', 'いいえ'], ['ゆうパケットプラス', 'いいえ'], ['受け取り後決済サービス', 'いいえ'], ['海外発送', 'いいえ']
@@ -1691,8 +1693,14 @@ JSONのみで出力: {"startPrice": 数字か空欄, "buyPrice": 数字, "reason
     o['発送方法'] = (s.auctownFixed || []).filter(([k, v]) => SHIP_COLS.indexOf(k) >= 0 && k !== 'ゆうパケット' && v === 'はい').map(a => a[0])[0] || SHIP_DEFAULT;
     return o;
   }
-  async function optsText(opts) {
-    const d = optDefaults(await getSettings());
+  /** 入札者認証制限の標準：「設定」の共通の列に書いてあればそれ、なければ価格が「認証制限を付ける価格」以上なら「はい」 */
+  function authDefault(price, s) {
+    return optDefaults(s)['入札者認証制限'] || (s.authFrom > 0 && Number(toNum(price)) >= s.authFrom ? 'はい' : 'いいえ');
+  }
+  /** price＝即決価格（なければ開始価格）。認証の標準が価格で変わるため。渡さなければ、選んである認証はそのまま残す */
+  async function optsText(opts, price) {
+    const s = await getSettings(), d = optDefaults(s);
+    d['入札者認証制限'] = price === undefined ? '' : authDefault(price, s);
     return OPT_KEYS.filter(k => opts[k] !== undefined && String(opts[k]) !== d[k]).map(k => `${k}=${opts[k]}`).join('\n');
   }
   /** items = [{no,title,desc,catId,startPrice,buyPrice,duration,shipDays,yahooCondition,condition,returnable, photos:[ファイル名…]}] */
@@ -1719,6 +1727,7 @@ JSONのみで出力: {"startPrice": 数字か空欄, "buyPrice": 数字, "reason
         '商品の状態': y === '未使用' ? '新品' : (y || byCond[0] || 'やや傷や汚れあり'), '返品の可否': it.returnable ? '返品可' : '返品不可',
         '発送までの日数': m ? `${m[1]}日～${m[2]}日` : '1日～2日' // 〜(U+301C)は Shift_JIS で化けるので ～(U+FF5E)。ひな形もこの形
       });
+      v['入札者認証制限'] = (it.opts || {})['入札者認証制限'] || authDefault(buy || start, s);
       // 自動値下げは再出品のたびに下げるもの。再出品しないなら使わない。率は 5/10/15/20/25/30（オークタウンのCSVガイド）
       if (v['自動値下げ'] !== 'はい' || !Number(v['自動再出品'])) { v['自動値下げ'] = 'いいえ'; v['自動値下げ価格変更率'] = ''; }
       else v['自動値下げ価格変更率'] = v['自動値下げ価格変更率'] || '5';

@@ -469,7 +469,8 @@ try{if(location.hostname==='nonohp.github.io'){
       <label class="lb">入札できる人を制限する</label>
       <label class="fmt"><input type="checkbox" id="fLimRate" onchange="listingDirty()">総合評価が −1 以下の人は入札できない</label>
       <label class="fmt"><input type="checkbox" id="fLimBad" onchange="listingDirty()">悪い評価の割合が多い人は入札できない</label>
-      <label class="fmt"><input type="checkbox" id="fLimAuth" onchange="listingDirty()">本人確認（モバイル確認など）が済んだ人だけ入札できる</label>
+      <label class="fmt"><input type="checkbox" id="fLimAuth" onchange="STATE.authByHand = true; listingDirty()">本人確認（モバイル確認など）が済んだ人だけ入札できる</label>
+      <div id="authInfo" class="hint"></div>
       <label class="lb">発送方法</label>
       <div class="shipRow"><b id="shipNow"></b><button class="btn sm" id="shipEdit" onclick="editShip(true)">変える</button></div>
       <div id="fShip" class="hidden"></div>
@@ -591,7 +592,7 @@ let STATE = {
   tab: '', side: 'home', current: null, opening: false,
   conditions: [], yahooConditions: [], shipDaysOptions: [], templates: [],
   titleMax: 65, discountRate: 0, hardToSell: 3,
-  optDefaults: {}, returnTexts: {}, shipFrom: '', items: [], filter: '確認待ち', cond: '', tpl: '自動', dirty: false, listingDirty: false
+  optDefaults: {}, authFrom: 0, returnTexts: {}, shipFrom: '', items: [], filter: '確認待ち', cond: '', tpl: '自動', dirty: false, listingDirty: false
 };
 let PHOTOS = [];
 // ヤフオクの画像の決まり（公式ヘルプ 2026-12-08 確認）：1枚5MBまで・JPEG・1商品10枚まで・長い辺1200pxを超えると縮小される
@@ -695,7 +696,7 @@ async function loadAll() {
     Object.assign(STATE, {
       conditions: init.conditions, yahooConditions: init.yahooConditions, shipDaysOptions: init.shipDaysOptions,
       templates: init.templates, titleMax: init.titleMax, discountRate: init.discountRate,
-      hardToSell: init.hardToSell, optDefaults: init.optDefaults || {}, returnTexts: init.returnTexts || {}, shipFrom: init.shipFrom || '', items: init.items
+      hardToSell: init.hardToSell, optDefaults: init.optDefaults || {}, authFrom: init.authFrom || 0, returnTexts: init.returnTexts || {}, shipFrom: init.shipFrom || '', items: init.items
     });
     renderCondChips(); renderTplChips(); renderStatusChips(); renderList();
     loginState();
@@ -1662,7 +1663,7 @@ function updateCount() {
   c.classList.toggle('over', len > STATE.titleMax);
 }
 function onEdit() { STATE.dirty = true; updateCount(); $('btnSave').classList.remove('hidden'); }
-function listingDirty() { drawDown(); STATE.listingDirty = true; drawList(); $('btnSaveListing').classList.remove('hidden'); }
+function listingDirty() { drawDown(); drawAuth(); STATE.listingDirty = true; drawList(); $('btnSaveListing').classList.remove('hidden'); }
 
 function copyField(id, label) {
   const ta = $(id);
@@ -1722,7 +1723,7 @@ function shipYen(w, payer) {
   return '';
 }
 function listingText(f) {
-  const opt = k => Object.assign({}, STATE.optDefaults, f.opts)[k] || '';
+  const opt = k => Object.assign({}, STATE.optDefaults, { '入札者認証制限': authAuto(f.buyPrice || f.startPrice) }, f.opts)[k] || '';
   return [
     '【タイトル】', String(f.title || '').trim(), '',
     '【商品の状態】', f.yahooCondition || '（未選択）',
@@ -2116,10 +2117,18 @@ function fillListing(item) {
   $('fNego').value = o['値下げ交渉'] === 'はい' ? 'はい' : 'いいえ'; $('fShipPay').value = o['送料負担'] || '出品者';
   $('fDown').value = o['自動値下げ'] === 'はい' ? (o['自動値下げ価格変更率'] || '5') : ''; drawDown();
   LIMITS.forEach(([id, k]) => { $(id).checked = o[k] === 'はい'; });
+  STATE.authByHand = !!item.opts && !!item.opts['入札者認証制限']; drawAuth();
   $('fFrom').textContent = STATE.shipFrom.replace(/^(.{2,3})[都府県]/, '$1') || '（未設定）';
   SHIP_ON = o['発送方法'] || 'ゆうパケットポスト'; drawShip();
 }
 const LIMITS = [['fLimRate', '入札者評価制限'], ['fLimBad', '悪い評価の割合での制限'], ['fLimAuth', '入札者認証制限']];
+/** 入札者認証制限の標準（自分で選んでいないとき）：価格が STATE.authFrom 円以上なら付ける */
+function authAuto(price) { return STATE.optDefaults['入札者認証制限'] || (STATE.authFrom > 0 && Number(price) >= STATE.authFrom ? 'はい' : 'いいえ'); }
+function drawAuth() {
+  const from = STATE.optDefaults['入札者認証制限'] ? 0 : STATE.authFrom;
+  if (!STATE.authByHand) $('fLimAuth').checked = authAuto($('fBuy').value || ($('fAuction').checked ? $('fStart').value : '')) === 'はい';
+  $('authInfo').textContent = from ? `本人確認の制限は、${yen(from)}以上の商品に自動で付きます` + (STATE.authByHand ? '（この商品は自分で選んだものを使います）。' : '。') : '';
+}
 /** 自動値下げの見込み（再出品のたびに、いくらになるか）。再出品しないなら選べない */
 function drawDown() {
   const n = Number($('fAuto').value) || 0, r = Number($('fDown').value) || 0, auc = $('fAuction').checked, from = Number($(auc ? 'fStart' : 'fBuy').value) || 0;

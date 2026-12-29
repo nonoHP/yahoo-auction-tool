@@ -434,10 +434,16 @@ const ok = (label) => console.log('OK  ' + label);
   { const no = 'G0002', s = await API.getSettings(), base = { yahooCondition: '未使用', category: 'カテ', catId: '123', duration: '7', shipDays: '1～2日', startPrice: '', buyPrice: '5000' }, before = (await API.apiGetItem(no)).opts;
     const row = it => { const [h, v] = API.buildAuctownCsv([{ ...it, desc: 'x', photos: [] }], s).split('\r\n').map(l => l.split(',')); return ['自動値下げ', '自動値下げ価格変更率', '入札者評価制限', '悪い評価の割合での制限', '入札者認証制限'].map(k => h.indexOf(k) < 0 ? '列なし' : v[h.indexOf(k)]); };
     let x = await API.apiUpdateListing(no, { ...base, opts: { '自動再出品': '3', '自動値下げ': 'はい', '自動値下げ価格変更率': '10', '入札者評価制限': 'はい', '悪い評価の割合での制限': 'はい', '入札者認証制限': 'いいえ' } });
-    assert.deepStrictEqual(row(x), ['はい', '10', 'はい', 'はい', 'いいえ']); assert.strictEqual(x.opts['入札者認証制限'], undefined, '標準と同じものは残さない');
+    assert.deepStrictEqual(row(x), ['はい', '10', 'はい', 'はい', 'いいえ']); assert.deepStrictEqual([x.opts['入札者認証制限'], x.opts['入札者評価制限']], [undefined, undefined], '標準と同じものは残さない');
     assert.deepStrictEqual(row({ ...x, opts: { ...x.opts, '自動再出品': '0' } }).slice(0, 2), ['いいえ', '列なし'], '再出品しないなら値下げもしない');
     x = await API.apiUpdateListing(no, { ...base, opts: { '自動値下げ': 'いいえ', '自動値下げ価格変更率': '', '入札者評価制限': 'いいえ', '悪い評価の割合での制限': 'いいえ', '自動再出品': before['自動再出品'] || '3' } });
-    assert.deepStrictEqual(row(x), ['いいえ', '列なし', 'いいえ', 'いいえ', 'いいえ']); }
+    assert.deepStrictEqual(row(x), ['いいえ', '列なし', 'いいえ', 'いいえ', 'いいえ']);
+    const lim = async (buyPrice, opts) => { x = await API.apiUpdateListing(no, { ...base, buyPrice, opts: { '入札者評価制限': 'はい', '悪い評価の割合での制限': 'はい', ...opts } }); return row(x).slice(2).concat(x.opts['入札者認証制限'] || '自動'); };
+    assert.deepStrictEqual(row({ ...x, opts: {}, buyPrice: '19999' }).slice(2), ['はい', 'はい', 'いいえ'], '標準：評価の2つ');
+    assert.deepStrictEqual(await lim('20000', { '入札者認証制限': 'はい' }), ['はい', 'はい', 'はい', '自動'], '2万円以上は認証も');
+    assert.deepStrictEqual(await lim('25000', { '入札者認証制限': 'いいえ' }), ['はい', 'はい', 'いいえ', 'いいえ'], '自分で外せる');
+    await API.apiMarkAuctown(no, true); assert.strictEqual((await API.apiGetItem(no)).opts['入札者認証制限'], 'いいえ', 'ほかの保存で消えない'); await API.apiMarkAuctown(no, false);
+    assert.deepStrictEqual(await lim('5000', { '入札者認証制限': 'いいえ' }), ['はい', 'はい', 'いいえ', '自動']); }
   ok('自動値下げ・入札制限がCSVに入る');
   ok('即決のみ（標準）・オークション形式・出品の項目がCSVに入る');
 
