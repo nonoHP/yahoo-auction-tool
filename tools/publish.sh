@@ -13,6 +13,11 @@ trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/site"
 git archive HEAD index.html api.js manifest.json icons data | tar -x -C "$stage/site"
 git show HEAD:cloudflare/_worker.js > "$stage/site/_worker.js"
+# 版の名前を入れる（開きっぱなしの古い画面に「新しい版が出ています」と出すため）
+ver=$(git rev-parse --short=12 HEAD)
+grep -q '__VERSION__' "$stage/site/index.html" || { echo "index.html に版の印（__VERSION__）がありません" >&2; exit 1; }
+sed -i '' "s/__VERSION__/$ver/" "$stage/site/index.html"
+printf '%s\n' "$ver" > "$stage/site/version.txt"
 if hits=$(grep -rlE 'AIza[0-9A-Za-z_-]{30}|GOCSPX|ghp_[0-9A-Za-z]{30}|GEMINI_ENC|sk-[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16}|xox[bpa]-[0-9A-Za-z-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY' "$stage/site"); then
   echo "公開を中止しました。鍵らしい文字が入っています：" >&2; printf '%s\n' "${hits//$stage\/site\//}" >&2; exit 1
 fi

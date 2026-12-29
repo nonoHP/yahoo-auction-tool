@@ -414,12 +414,14 @@ const ok = (label) => console.log('OK  ' + label);
 
   // 即決のみ・出品の項目
   { const no = 'G0002', s = await API.getSettings(), base = { yahooCondition: '未使用', category: 'カテ', catId: '123', duration: '7', shipDays: '1～2日' };
-    let x = await API.apiUpdateListing(no, { ...base, startPrice: '', buyPrice: '5000', returnable: false, opts: { '個数': '2', '終了時間': '22', '値下げ交渉': 'はい', 'ゆうパック': 'いいえ', '関係ない列': 'x' } });
-    assert.deepStrictEqual([x.startPrice, x.buyPrice, x.returnable], ['', '5000', false]); assert.deepStrictEqual(x.opts, { '個数': '2', '値下げ交渉': 'はい', 'ゆうパック': 'いいえ' }, '共通の設定と違うものだけ残す');
+    let x = await API.apiUpdateListing(no, { ...base, startPrice: '', buyPrice: '5000', returnable: false, opts: { '個数': '2', '終了時間': '22', '値下げ交渉': 'はい', '発送方法': 'ネコポス', '関係ない列': 'x' } });
+    assert.deepStrictEqual([x.startPrice, x.buyPrice, x.returnable], ['', '5000', false]); assert.deepStrictEqual(x.opts, { '個数': '2', '値下げ交渉': 'はい', '発送方法': 'ネコポス' }, '共通の設定と違うものだけ残す');
     assert.strictEqual((await API.apiListItems()).find(i => i.no === no).buyPrice, '5000');
     const cell = (it, k) => { const [h, v] = API.buildAuctownCsv([{ ...it, desc: 'x', photos: [] }], s).split('\r\n').map(l => l.split(',')); return v[h.indexOf(k)]; };
-    assert.deepStrictEqual(['開始価格', '即決価格', '個数', '値下げ交渉', 'ゆうパック', 'ゆうパケット', '終了時間', '返品の可否'].map(k => cell(x, k)), ['5000', '5000', '2', 'はい', 'いいえ', 'はい', '22', '返品不可'], '即決のみ＝同じ金額');
+    assert.deepStrictEqual(['開始価格', '即決価格', '個数', '値下げ交渉', 'ゆうパック', 'ゆうパケット', 'ネコポス', '終了時間', '返品の可否'].map(k => cell(x, k)), ['5000', '5000', '2', 'はい', 'いいえ', 'いいえ', 'はい', '22', '返品不可'], '即決のみ＝同じ金額');
     assert.deepStrictEqual(API.auctownProblems({ ...x, desc: 'x' }, s), []);
+    assert.deepStrictEqual(['ゆうパケット', 'ゆうパック', 'ネコポス'].map(k => cell({ ...x, opts: {} }, k)), ['はい', 'いいえ', 'いいえ'], '発送方法は1つだけ');
+    assert(API.auctownProblems({ ...x, desc: 'x', opts: { '発送方法': 'ゆうパケットポスト' } }, s).some(m => m.includes('ZIP では選べない')));
     x = await API.apiUpdateListing(no, { ...base, startPrice: '1000', buyPrice: '5000' });
     assert.deepStrictEqual([cell(x, '開始価格'), cell(x, '値下げ交渉'), x.opts['個数']], ['1000', 'いいえ', '2'], 'オークション形式では値下げ交渉を使えない');
     assert(API.auctownProblems({ ...x, startPrice: '', buyPrice: '' }, s).includes('価格がない')); }

@@ -113,7 +113,9 @@ try{if(location.hostname==='nonohp.github.io'){
   #dThumbs .ph.dropL { box-shadow:-4px 0 0 var(--main); } #dThumbs .ph.dropR { box-shadow:4px 0 0 var(--main); }
   .fmt { display:flex; align-items:center; gap:8px; margin:6px 0 2px; font-size:14px; } .fmt input { width:20px; height:20px; margin:0; }
   .shipRow { display:flex; align-items:center; justify-content:space-between; gap:8px; } .shipRow b { font-size:14px; }
-  #fShip { border:2px solid var(--main); border-radius:10px; padding:10px 12px; margin-top:6px; } #fShip label { display:flex; align-items:center; gap:10px; padding:7px 0; font-size:14px; } #fShip input { width:20px; height:20px; margin:0; }
+  #fShip { border:2px solid var(--main); border-radius:10px; padding:10px 12px; margin-top:6px; } #fShip label { display:flex; align-items:center; gap:10px; padding:7px 0; font-size:14px; } #fShip input { width:20px; height:20px; margin:0; flex:none; }
+  #fShip label.on { background:#eaf3ff; border-radius:8px; margin:0 -6px; padding:7px 6px; } #fShip .co { font-size:12px; font-weight:bold; color:var(--sub); margin-top:8px; } #fShip .co:first-child { margin-top:0; }
+  #fShip .nm { flex:1; min-width:0; } #fShip .nm small { display:block; color:var(--sub); font-size:12px; line-height:1.5; } #fShip .yen { font-weight:bold; white-space:nowrap; }
   .chkBox { overflow-y:auto; padding:2px 4px 0 2px; }
   .drop { border:2px dashed #b9c4d3; border-radius:10px; padding:14px 10px; text-align:center; color:var(--sub); font-size:13px; margin:8px 0; }
   body.dragRef .drop { border-color:var(--main); background:#eaf3ff; color:var(--main); font-weight:bold; }
@@ -259,6 +261,7 @@ try{if(location.hostname==='nonohp.github.io'){
 
 <main>
   <div id="globalMsg"></div>
+  <div id="newVer" class="msg info hidden" style="grid-column:1 / -1">新しい版が出ています。<button class="btn sm main" style="margin-left:8px" onclick="location.reload()">読み込み直す</button></div>
 
   <!-- ===== とりまとめ（iPad・パソコン） ===== -->
   <section id="viewHome">
@@ -426,7 +429,7 @@ try{if(location.hostname==='nonohp.github.io'){
       <div id="catCands"></div>
       <div class="grid2">
         <div><label class="lb">返品</label><select id="fReturn" onchange="setReturnText(this.value === '1'); listingDirty()"><option value="">返品不可</option><option value="1">返品可</option></select></div>
-        <div><label class="lb">送料の負担</label><select id="fShipPay" onchange="listingDirty(); toast('説明文の「②発送について」も合っているか見てください')"><option>出品者</option><option>落札者</option></select></div>
+        <div><label class="lb">送料の負担</label><select id="fShipPay" onchange="listingDirty(); drawShip(); toast('説明文の「②発送について」も合っているか見てください')"><option>出品者</option><option>落札者</option></select></div>
         <div><label class="lb">発送までの日数</label><select id="fShipDays" onchange="listingDirty()"></select></div>
         <div><label class="lb">発送元</label><div id="fFrom" style="padding:9px 0;font-size:14px"></div></div>
         <div><label class="lb">個数</label><select id="fQty" onchange="listingDirty()"></select></div>
@@ -615,6 +618,19 @@ function fillSelect(sel, options, value, blankLabel) {
   if (value && options.indexOf(value) < 0) { const o = document.createElement('option'); o.value = value; o.textContent = value; sel.appendChild(o); }
   sel.value = value || '';
 }
+
+// ---------- 新しい版の知らせ ----------
+// 公開するとき、下の版の名前と version.txt が同じ値に書きかわる（tools/publish.sh）。違っていたら、開いている画面が古い
+const VERSION = '__VERSION__';
+async function checkVersion() {
+  if (VERSION.startsWith('__')) return; // 手元で開いているとき
+  try {
+    const res = await fetch('version.txt', { cache: 'no-store' }), v = res.ok ? (await res.text()).trim() : '';
+    if (/^[0-9a-f]{7,40}$/.test(v) && v !== VERSION) $('newVer').classList.remove('hidden');
+  } catch (e) { /* つながらないときは次の回に */ }
+}
+setInterval(checkVersion, 5 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
 
 // ---------- 初期化 ----------
 // 撮影ページ（URL の末尾が #shoot）か、とりまとめページか
@@ -1635,7 +1651,27 @@ function setDeal(d) {
   const no = STATE.current.no;
   withItem('記録しています...', () => call('apiSetDeal', no, d), d + 'にしました');
 }
-const SHIP_WAYS = ['ゆうパケット', 'ゆうパック', 'ゆうパケットポストmini', 'ゆうパケットプラス', 'ネコポス', 'ネコ宅急便コンパクト', 'ネコ宅急便'];
+// おてがる配送の方法と料金（税込）。ヤフオク公式の「配送方法 早わかり表」（2026/12/28 改定後）を 12/29 に確認。[出品者負担, 落札者負担]
+// https://auctions.yahoo.co.jp/guide/deliver/
+const SHIP = [
+  { co: '日本郵便（小さい順）', key: 'ゆうパケットポストmini', yen: [160, 180], note: '専用封筒 21×17cm・厚さ約3cm・2kgまで。封筒20円〜。ポスト投函' },
+  { co: '', key: 'ゆうパケット', yen: [215, 230], note: '3辺合計60cm・長辺34cm・厚さ3cm・1kgまで。郵便局・ローソン' },
+  { co: '', key: 'ゆうパケットポスト', yen: [210, 230], note: '専用箱（65円）か発送用シール（10枚75円）・厚さ約3cm・2kgまで。ポスト投函。ZIP では選べない（すぐ出品のみ）' },
+  { co: '', key: 'ゆうパケットプラス', yen: [410, 440], note: '専用箱 24×17×7cm・2kgまで。箱65円' },
+  { co: '', key: 'ゆうパック', size: { 60: [750, 750], 80: [850, 850], 100: [1050, 1050], 120: [1200, 1230], 140: [1400, 1480], 160: [1700, 1700], 170: [1900, 2030] }, note: '25kgまで' },
+  { co: 'ヤマト運輸（小さい順）', key: 'ネコポス', yen: [210, 230], note: '3辺合計60cm・長辺34cm・厚さ3cm・1kgまで' },
+  { co: '', key: 'ネコ宅急便コンパクト', name: '宅急便コンパクト', yen: [500, 530], from: true, note: '専用BOX 25×20×5cm か 薄型 34×24.8cm。箱70円〜' },
+  { co: '', key: 'ネコ宅急便', name: '宅急便', size: { 60: [750, 750], 80: [880, 1010], 100: [1080, 1310], 120: [1230, 1630], 140: [1430, 1970], 160: [1730, 2290], 180: [2200, 2910], 200: [2600, 3570] }, note: '60は2kg・80は5kg・100は10kg・120は15kg・140は20kg・160は25kg・180と200は30kgまで' }
+];
+function shipOf(key) { return SHIP.find(x => x.key === key) || { key: key, name: key || '（未選択）' }; }
+function shipName(key) { const w = shipOf(key); return w.name || w.key; }
+/** 料金の文字（payer: 0＝出品者負担、1＝落札者負担。落札者負担は地域で変わるものがある） */
+function shipYen(w, payer) {
+  const n = v => v.toLocaleString() + '円';
+  if (w.yen) return n(w.yen[payer]) + (w.from && payer ? '〜' : '');
+  if (w.size) { const l = Object.values(w.size).map(v => v[payer]); return `${n(l[0])}〜`; }
+  return '';
+}
 function listingText(f) {
   const opt = k => Object.assign({}, STATE.optDefaults, f.opts)[k] || '';
   return [
@@ -1646,7 +1682,7 @@ function listingText(f) {
       : ['【販売形式】', '即決のみ（定額）', '【即決価格】', f.buyPrice || f.startPrice || '（未入力）']),
     '【個数】', opt('個数'), '【返品】', f.returnable ? '返品可' : '返品不可',
     ...(isAuction(f) ? [] : ['【値下げ交渉】', opt('値下げ交渉') === 'はい' ? '受け付ける' : '受け付けない']),
-    '【送料】', opt('送料負担') + 'の負担', '【発送方法】', SHIP_WAYS.filter(k => opt(k) === 'はい').join('・') || '（未選択）',
+    '【送料】', opt('送料負担') + 'の負担', '【発送方法】', shipName(opt('発送方法')),
     '【発送元】', STATE.shipFrom, '【発送までの日数】', f.shipDays || '',
     '【出品期間】', (f.duration || '') + '日', '【終了する時刻】', opt('終了時間') + '時', '【自動再出品】', opt('自動再出品') + '回',
     '', '【説明文】', f.desc || ''
@@ -1864,7 +1900,7 @@ function saveAll() {
   return withItem('保存しています...', async () => { await saveEdits(); return call('apiGetItem', no); }, '保存しました');
 }
 /** 出品の項目を画面に出す */
-let SHIP_ON = [];
+let SHIP_ON = 'ゆうパケット';
 function fillListing(item) {
   const o = Object.assign({}, STATE.optDefaults, item.opts), auc = isAuction(item);
   $('fBuy').value = item.buyPrice || (auc ? '' : item.startPrice); $('fStart').value = auc ? item.startPrice : '';
@@ -1878,27 +1914,32 @@ function fillListing(item) {
   nums('fQty', 1, 9, '個', o['個数'] || 1); nums('fEnd', 0, 23, '時', o['終了時間'] || 22); nums('fAuto', 0, 3, '回', o['自動再出品'] || 0);
   $('fNego').value = o['値下げ交渉'] === 'はい' ? 'はい' : 'いいえ'; $('fShipPay').value = o['送料負担'] || '出品者';
   $('fFrom').textContent = STATE.shipFrom.replace(/^(.{2,3})[都府県]/, '$1') || '（未設定）';
-  SHIP_ON = SHIP_WAYS.filter(k => o[k] === 'はい'); drawShip();
+  SHIP_ON = o['発送方法'] || 'ゆうパケット'; drawShip();
 }
-/** 発送方法：ふだんは文字だけ。「変える」→ チェック →「決定」まで何も変わらない（押し間違い防止） */
-function drawShip() { $('shipNow').textContent = SHIP_ON.join('・') || '（未選択）'; editShip(false); }
+/** 発送方法（1つだけ）：ふだんは文字だけ。「変える」→ 選ぶ →「決定」まで何も変わらない（押し間違い防止） */
+function drawShip() {
+  const p = $('fShipPay').value === '落札者' ? 1 : 0, yen = shipYen(shipOf(SHIP_ON), p);
+  $('shipNow').textContent = shipName(SHIP_ON) + (yen ? `　${yen}（${p ? '落札者' : '出品者'}負担）` : ''); editShip(false);
+}
 function editShip(open) {
   const box = $('fShip'); box.classList.toggle('hidden', !open); $('shipEdit').classList.toggle('hidden', open); box.innerHTML = '';
   if (!open) return;
-  SHIP_WAYS.forEach(k => {
-    const l = document.createElement('label'), c = document.createElement('input'); c.type = 'checkbox'; c.value = k; c.checked = SHIP_ON.includes(k);
-    l.append(c, k.replace(/^ネコ宅急便/, '宅急便')); box.appendChild(l);
+  const p = $('fShipPay').value === '落札者' ? 1 : 0;
+  SHIP.forEach(w => {
+    if (w.co) { const h = document.createElement('div'); h.className = 'co'; h.textContent = w.co; box.appendChild(h); }
+    const l = document.createElement('label'), c = document.createElement('input'), nm = document.createElement('div'), sm = document.createElement('small'), y = document.createElement('div');
+    c.type = 'radio'; c.name = 'shipWay'; c.value = w.key; c.checked = w.key === SHIP_ON; l.classList.toggle('on', c.checked);
+    c.onchange = () => box.querySelectorAll('label').forEach(x => x.classList.toggle('on', x.contains(c)));
+    nm.className = 'nm'; sm.textContent = (w.size ? Object.keys(w.size).map(k => `${k}：${w.size[k][p].toLocaleString()}円`).join('　') + (p ? '（地域で変わる。いちばん安い額）' : '') + '\n' : '') + w.note; sm.style.whiteSpace = 'pre-line';
+    nm.append(shipName(w.key), sm); y.className = 'yen'; y.textContent = shipYen(w, p);
+    l.append(c, nm, y); box.appendChild(l);
   });
-  const row = document.createElement('div'); row.className = 'row'; row.style.marginTop = '6px';
-  const ok = document.createElement('button'); ok.className = 'btn sm main'; ok.textContent = 'この内容に決定';
-  ok.onclick = () => {
-    const next = SHIP_WAYS.filter(k => Array.from(box.querySelectorAll('input:checked')).some(c => c.value === k));
-    if (!next.length) { toast('1つは選んでください'); return; }
-    if (next.join() !== SHIP_ON.join()) { SHIP_ON = next; listingDirty(); }
-    drawShip();
-  };
+  const row = document.createElement('div'); row.className = 'row'; row.style.marginTop = '8px';
+  const ok = document.createElement('button'); ok.className = 'btn sm main'; ok.textContent = 'この方法に決定';
+  ok.onclick = () => { const c = box.querySelector('input:checked'); if (c && c.value !== SHIP_ON) { SHIP_ON = c.value; listingDirty(); } drawShip(); };
   const no = document.createElement('button'); no.className = 'btn sm'; no.textContent = 'やめる'; no.onclick = () => drawShip();
-  row.append(ok, no); box.appendChild(row);
+  const a = document.createElement('a'); a.href = 'https://auctions.yahoo.co.jp/guide/deliver/'; a.target = '_blank'; a.rel = 'noopener'; a.textContent = '公式の料金表 ↗'; a.style.fontSize = '12px';
+  row.append(ok, no, a); box.appendChild(row);
 }
 function setAuction(on, byHand) {
   $('startBox').classList.toggle('hidden', !on); $('negoBox').classList.toggle('hidden', on); // 値下げ交渉は即決のみのときだけ使える
@@ -1916,7 +1957,7 @@ function setReturnText(ok) {
 }
 function listingForm() {
   const auc = $('fAuction').checked, opts = { '個数': $('fQty').value, '終了時間': $('fEnd').value, '値下げ交渉': auc ? 'いいえ' : $('fNego').value, '自動再出品': $('fAuto').value, '送料負担': $('fShipPay').value };
-  SHIP_WAYS.forEach(k => { opts[k] = SHIP_ON.includes(k) ? 'はい' : 'いいえ'; });
+  opts['発送方法'] = SHIP_ON;
   return { yahooCondition: $('fYCond').value, category: $('fCategory').value.replace(/\s*\n\s*/g, ' ').trim(), startPrice: auc ? $('fStart').value : '',
     buyPrice: $('fBuy').value, duration: $('fDuration').value, shipDays: $('fShipDays').value, catId: $('fCatId').value.trim(), catByHand: !!STATE.catByHand,
     returnable: $('fReturn').value === '1', opts: opts };

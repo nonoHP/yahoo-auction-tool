@@ -1525,6 +1525,7 @@ JSONのみで出力: {"startPrice": 数字か空欄, "buyPrice": 数字, "reason
     if (!String(it.desc || '').trim()) p.push('説明文がない');
     if (!/^\d+$/.test(String(it.catId || ''))) p.push('カテゴリが決まっていない');
     if (!(Number(toNum(it.startPrice)) > 0) && !(Number(toNum(it.buyPrice)) > 0)) p.push('価格がない');
+    if (((it.opts || {})['発送方法'] || optDefaults(s)['発送方法']) === 'ゆうパケットポスト') p.push('ゆうパケットポストは ZIP では選べない（「すぐ出品」で出すか、ほかの発送方法に変える）');
     if (!s.shipFromPref) p.push('「設定」シートの「発送元の都道府県」が空');
     return p;
   }
@@ -1533,7 +1534,7 @@ JSONのみで出力: {"startPrice": 数字か空欄, "buyPrice": 数字, "reason
     ['個数', '1'], ['終了時間', '22'], ['送料負担', '出品者'], ['代金支払い', '先払い'], ['Yahoo!かんたん決済', 'はい'], ['かんたん取引', 'はい'],
     ['商品代引', 'いいえ'], ['入札者評価制限', 'いいえ'], ['悪い評価の割合での制限', 'いいえ'], ['入札者認証制限', 'いいえ'],
     ['自動延長', 'はい'], ['早期終了', 'はい'], ['値下げ交渉', 'いいえ'], ['自動再出品', '3'], ['自動値下げ', 'いいえ'], ['送料固定', 'はい'],
-    ['ネコポス', 'いいえ'], ['ネコ宅急便コンパクト', 'いいえ'], ['ネコ宅急便', 'いいえ'], ['ゆうパケット', 'はい'], ['ゆうパック', 'はい'],
+    ['ネコポス', 'いいえ'], ['ネコ宅急便コンパクト', 'いいえ'], ['ネコ宅急便', 'いいえ'], ['ゆうパケット', 'はい'], ['ゆうパック', 'いいえ'],
     ['ゆうパケットポストmini', 'いいえ'], ['ゆうパケットプラス', 'いいえ'], ['受け取り後決済サービス', 'いいえ'], ['海外発送', 'いいえ']
   ];
   const AUCTOWN_ORDER = ['カテゴリ', 'タイトル', '説明', '開始価格', '即決価格', '個数', '開催期間', '終了時間', '@画像', '商品発送元の都道府県', '商品発送元の市区町村',
@@ -1543,7 +1544,9 @@ JSONのみで出力: {"startPrice": 数字か空欄, "buyPrice": 数字, "reason
   const AUCTOWN_ALIAS = { 'yahoo!簡単決済': 'Yahoo!かんたん決済', 'Yahoo!簡単決済': 'Yahoo!かんたん決済', '悪い評価の割合で制限': '悪い評価の割合での制限' };
   // 商品ごとに変えられる出品の項目（CSV の列名）。変えたものだけ「出品の設定」列に残し、ほかは共通の設定に従う
   // 販売形式＝オークション（印がなければ即決のみ）、カテゴリ固定＝自分で選んだ（文を直しても変えない）は、このツールだけの印で CSV には出ない
-  const OPT_KEYS = ['販売形式', 'カテゴリ固定', '個数', '終了時間', '値下げ交渉', '自動再出品', '送料負担', 'ネコポス', 'ネコ宅急便コンパクト', 'ネコ宅急便', 'ゆうパケット', 'ゆうパック', 'ゆうパケットポストmini', 'ゆうパケットプラス'];
+  const OPT_KEYS = ['販売形式', 'カテゴリ固定', '個数', '終了時間', '値下げ交渉', '自動再出品', '送料負担', '発送方法'];
+  // 発送方法は1つだけ選ぶ。CSV では、この列のうち選んだものだけ「はい」にする（ゆうパケットポストは、ひな形に列がない）
+  const SHIP_COLS = ['ゆうパケットポストmini', 'ゆうパケット', 'ゆうパケットプラス', 'ゆうパック', 'ネコポス', 'ネコ宅急便コンパクト', 'ネコ宅急便'];
   function parseOpts(text) {
     const o = {};
     String(text || '').split(/\r?\n/).forEach(l => { const i = l.indexOf('='); const k = l.slice(0, i).trim(); if (i > 0 && OPT_KEYS.indexOf(k) >= 0) o[k] = l.slice(i + 1).trim(); });
@@ -1560,6 +1563,8 @@ JSONのみで出力: {"startPrice": 数字か空欄, "buyPrice": 数字, "reason
     const all = {}, o = {};
     AUCTOWN_BASE.concat((s.auctownFixed || []).map(([k, v]) => [AUCTOWN_ALIAS[k] || k, v])).forEach(([k, v]) => { all[k] = v; });
     OPT_KEYS.forEach(k => { o[k] = String(all[k] || ''); });
+    // 「設定」シートの共通の列で「はい」にしたものがあれば、それを標準にする
+    o['発送方法'] = (s.auctownFixed || []).filter(([k, v]) => SHIP_COLS.indexOf(k) >= 0 && v === 'はい').map(a => a[0])[0] || 'ゆうパケット';
     return o;
   }
   async function optsText(opts) {
@@ -1579,7 +1584,10 @@ JSONのみで出力: {"startPrice": 数字か空欄, "buyPrice": 数字, "reason
       const m = String(it.shipDays || s.defaultShipDays || '').match(/(\d+)\D+(\d+)/);
       // 即決のみ＝開始価格と即決価格を同じ金額にする（オークタウンのCSVガイド。値下げ交渉はこのときだけ使える）
       const start = toNum(it.startPrice) || toNum(it.buyPrice), buy = toNum(it.buyPrice), one = Number(start) === Number(buy);
+      const way = (it.opts || {})['発送方法'] || optDefaults(s)['発送方法'];
+      SHIP_COLS.forEach(k => { fixed[k] = 'いいえ'; });
       const v = Object.assign({}, fixed, it.opts || {}, one ? {} : { '値下げ交渉': 'いいえ' }, {
+        [way]: 'はい',
         'カテゴリ': it.catId, 'タイトル': [...csvSafe(it.title)].slice(0, s.titleMax || 65).join(''), '説明': csvSafe(it.desc),
         '開始価格': start, '即決価格': buy,
         '開催期間': Math.min(7, Math.max(2, Number(toNum(it.duration)) || Number(s.defaultDuration) || 7)),
