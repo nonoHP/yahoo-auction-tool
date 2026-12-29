@@ -437,6 +437,11 @@ const ok = (label) => console.log('OK  ' + label);
   { const enc = { stringToCode: t => [...t], convert: a => a.flatMap(c => /[〜—é\u{1f600}]/u.test(c) ? [0x3f] : [...Buffer.from(c)]) };
     assert.strictEqual(Buffer.from(API.toSjis('30W〜36W—é😀①★何?', enc)).toString(), '30W～36W―e①★何?');
     const csv = API.buildAuctownCsv([{ title: '〜8畳', desc: '•20m²', catId: '1', buyPrice: '1', photos: [] }], await API.getSettings()); assert(csv.includes('～8畳') && csv.includes('・20m2')); }
+  { const zip = n => ({ name: n, blob: new Blob(['zip'], { type: 'application/zip' }) });
+    const u1 = await API.apiSaveZip([zip('auctown_a_1.zip'), zip('auctown_a_2.zip')]), u2 = await API.apiSaveZip([zip('auctown_b.zip')]);
+    const id = u1.split('/').pop(); assert.strictEqual(u1, u2, 'フォルダは1つだけ'); assert.strictEqual(files[id].name, 'オークタウン用ZIP'); assert.deepStrictEqual(files[id].parents, ['PARENT']);
+    assert.deepStrictEqual(Object.values(files).filter(f => (f.parents || []).includes(id)).map(f => f.name), ['auctown_a_1.zip', 'auctown_a_2.zip', 'auctown_b.zip']); }
+  ok('ZIP をドライブの「オークタウン用ZIP」に入れる');
   ok('CSV で使えない文字は、似た文字に直す（? に化けない）');
 
   // 出品前は、オークション形式の印がなければ即決のみ（前に入った開始価格は使わない）。出品済みにするとき台帳もそろえる

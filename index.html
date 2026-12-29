@@ -1803,7 +1803,7 @@ async function quickListed(no) {
 }
 // ---------- オークタウン（無料の「CSV一括登録」）用の ZIP ----------
 // 出品待ち（出品OK）をまとめて「CSV（Shift_JIS）＋写真」の ZIP にする。写真は詳細画面で決めた順（決めていなければ先頭10枚）
-let ZIPPED = [];
+let ZIPPED = [], ZIP_URL = '';
 const AUCTOWN_ZIP_MAX = 28 * 1024 * 1024; // 無料プランは1回30MBまで
 function auctownCard(n) {
   const c = document.createElement('div'); c.className = 'card';
@@ -1815,6 +1815,7 @@ function auctownCard(n) {
   if (ZIPPED.length) { const b = document.createElement('button'); b.className = 'btn'; b.textContent = `ZIP に入れた ${ZIPPED.length}件を出品済にする`; b.onclick = markZippedListed; bar.appendChild(b); }
   const a = document.createElement('a'); a.href = 'https://auctown.jp/'; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'オークタウンを開く'; a.style.marginLeft = '8px';
   bar.appendChild(a);
+  if (ZIP_URL) { const z = document.createElement('a'); z.href = ZIP_URL; z.target = '_blank'; z.rel = 'noopener'; z.textContent = 'ドライブの ZIP を開く'; z.style.marginLeft = '8px'; bar.appendChild(z); }
   c.append(h, p, bar);
   return c;
 }
@@ -1886,6 +1887,7 @@ async function makeAuctownZip() {
     ok.forEach(it => { if (size + it.size > AUCTOWN_ZIP_MAX && groups[groups.length - 1].length) { groups.push([]); size = 0; } groups[groups.length - 1].push(it); size += it.size; });
     const d = new Date(), p2 = n => String(n).padStart(2, '0');
     const stamp = `${String(d.getFullYear()).slice(2)}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}`;
+    const zips = [];
     for (let g = 0; g < groups.length; g++) {
       busy(`ZIP をまとめています（${g + 1}/${groups.length}）...`);
       const zip = new JSZip();
@@ -1897,10 +1899,15 @@ async function makeAuctownZip() {
       const a = document.createElement('a'); a.href = url; a.download = `auctown_${stamp}${groups.length > 1 ? '_' + (g + 1) : ''}.zip`;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
+      zips.push({ name: a.download, blob: blob });
     }
     ZIPPED = ok.map(it => it.no);
+    // ドライブにも入れる。失敗しても、ダウンロードした ZIP は使える
+    let saved = '\nGoogleドライブの「オークタウン用ZIP」フォルダにも入れました。', driveNg = false;
+    try { busy('ZIP を Googleドライブに入れています...'); ZIP_URL = await call('apiSaveZip', zips); }
+    catch (e) { driveNg = true; saved = '\nGoogleドライブには入れられませんでした（ダウンロードした ZIP は使えます）：' + errText(e); }
     busy(''); renderList();
-    showMsg(`ZIP を${groups.length}個作りました（${ok.length}件）。` + (ng.length ? `\n入れられなかった商品（詳細画面で直してください）：\n${ng.join('\n')}` : ''), ng.length ? 'err' : 'info');
+    showMsg(`ZIP を${groups.length}個作りました（${ok.length}件）。` + saved + (ng.length ? `\n入れられなかった商品（詳細画面で直してください）：\n${ng.join('\n')}` : ''), ng.length || driveNg ? 'err' : 'info');
   } catch (e) { busy(''); showMsg(errText(e)); }
 }
 async function markZippedListed() {

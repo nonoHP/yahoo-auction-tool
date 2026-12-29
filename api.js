@@ -381,6 +381,15 @@
       method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${boundary}` }, body: body
     });
   }
+  /** オークタウン用の ZIP を、写真の親フォルダの中の「オークタウン用ZIP」に入れる（なければ作る）。フォルダの URL を返す */
+  const ZIP_FOLDER = 'オークタウン用ZIP';
+  async function apiSaveZip(list) {
+    const parent = need('folderId');
+    const f = (await driveList(`'${parent}' in parents and mimeType='application/vnd.google-apps.folder' and name contains '${ZIP_FOLDER}' and trashed=false`, 'id,name')).find(x => x.name === ZIP_FOLDER);
+    const id = f ? f.id : await createFolder(ZIP_FOLDER, parent);
+    for (const z of list) await uploadFile(id, z.name, z.blob);
+    return `https://drive.google.com/drive/folders/${id}`;
+  }
   async function fileBlob(id) { return (await gfetch(`${DRIVE}/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`)).blob(); }
 
   async function findFolderIdByNo(no) {
@@ -1818,7 +1827,7 @@ JSONのみで出力: {"category": "大分類 > … > 一番下"}` }], true);
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, loginLeft: loginLeft, setupSheets: setupSheets, onLoginNeeded: null,
     apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiListInbox, apiClaimInbox, apiInboxFiles, apiInboxError, apiInboxRetry, apiDeleteInbox, apiReserveNo, apiReleaseNo, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal, apiSetAddUrl,
     apiMarkListed, apiApprove, apiMarkOldListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiFindListPrice, apiGetPhotos, apiPrefetchPhotos, apiSavePhotoOrder, apiFitTitle, apiAddPhotos, apiGetRefPhotos, apiAddRefPhotos, apiDeleteRefPhoto, apiUseRefAsListing, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
-    getSettings, auctownProblems, buildAuctownCsv, toSjis, loadCategories, matchCategory, resolveCategory, parseMarket, apiRefreshCategory, apiFillCategoryId,
+    getSettings, auctownProblems, buildAuctownCsv, toSjis, apiSaveZip, loadCategories, matchCategory, resolveCategory, parseMarket, apiRefreshCategory, apiFillCategoryId,
     _test: { cutTitle, colL, toNum, yen, folderName, parseJsonLoose, addHistoryText, isTrue }
   };
   window.API = API;
