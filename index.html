@@ -1426,7 +1426,7 @@ function renderList() {
     left.append(no, nm);
     const badge = document.createElement('span');
     badge.className = 'badge b-' + it.status;
-    badge.textContent = it.status + (it.soldPrice ? ` ${Number(it.soldPrice).toLocaleString()}円` : '');
+    badge.textContent = (it.status === '出品OK' && it.auctown ? 'オークタウン登録済み' : it.status) + (it.soldPrice ? ` ${Number(it.soldPrice).toLocaleString()}円` : '');
     top.append(left, badge);
     const t = document.createElement('div'); t.className = 't';
     t.textContent = it.title ? `${it.title}（${it.len}文字${it.len > STATE.titleMax ? '・超過' : ''}）` : '出品文なし';
@@ -1444,7 +1444,7 @@ function renderList() {
     c.onclick = () => loadDetail(it.no);
     if (it.status === '生成済' || it.status === '出品OK') {
       const bar = document.createElement('div'); bar.className = 'row'; bar.style.marginTop = '8px';
-      [['① まとめコピー', () => quickCopy(it.no)], ['② 写真を送る', () => sharePhotos(it.no)], ['③ 出品済みにする', () => quickListed(it.no)]].forEach(([label, fn]) => {
+      [['① まとめコピー', () => quickCopy(it.no)], ['② 写真を送る', () => sharePhotos(it.no)], ['③ 出品済みにする', () => quickListed(it.no)]].concat(it.status === '出品OK' ? [[it.auctown ? '登録済みの印を外す' : '登録済みにする', () => toggleAuctown(it)]] : []).forEach(([label, fn]) => {
         const b = document.createElement('button'); b.textContent = label; b.className = 'small';
         b.onclick = ev => { ev.stopPropagation(); fn(); };
         bar.appendChild(b);
@@ -1809,15 +1809,66 @@ function auctownCard(n) {
   const c = document.createElement('div'); c.className = 'card';
   const h = document.createElement('h2'); h.textContent = 'オークタウンでまとめて出品（無料）';
   const p = document.createElement('div'); p.className = 'hint';
-  p.textContent = 'ZIP をオークタウンの「一括商品登録」に上げると「出品予定商品リスト」に入ります。そこで選んで出品してください。';
+  const ext = !!document.documentElement.dataset.auctownExt, done = STATE.items.filter(it => it.status === '出品OK' && it.auctown).map(it => it.no);
+  n -= done.length;
+  p.textContent = ext ? '「登録」を押すとオークタウンが開き、「出品予定商品リスト」に入るところまで自動で進みます。最後の出品は、オークタウンで内容を見てから押してください。'
+    : 'ZIP をオークタウンの「一括商品登録」に上げると「出品予定商品リスト」に入ります。そこで選んで出品してください。';
   const bar = document.createElement('div'); bar.className = 'row'; bar.style.marginTop = '8px';
-  if (n) { const b = document.createElement('button'); b.className = 'btn main'; b.textContent = `出品待ち ${n}件を ZIP にする`; b.onclick = makeAuctownZip; bar.appendChild(b); }
-  if (ZIPPED.length) { const b = document.createElement('button'); b.className = 'btn'; b.textContent = `ZIP に入れた ${ZIPPED.length}件を出品済にする`; b.onclick = markZippedListed; bar.appendChild(b); }
+  const add = (label, fn, main) => { const b = document.createElement('button'); b.className = 'btn' + (main ? ' main' : ''); b.textContent = label; b.onclick = fn; bar.appendChild(b); };
+  if (n > 0 && ext) add(`${n}件をオークタウンに登録`, () => makeAuctownZip(true), true);
+  if (n > 0) add(ext ? 'ZIP だけ作る' : `出品待ち ${n}件を ZIP にする`, () => makeAuctownZip(false), !ext);
+  const listed = [...new Set(done.concat(ZIPPED))].filter(no => STATE.items.some(it => it.no === no && it.status === '出品OK'));
+  if (listed.length) add(`オークタウンに入れた ${listed.length}件を出品済にする`, () => markZippedListed(listed));
   const a = document.createElement('a'); a.href = 'https://auctown.jp/'; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'オークタウンを開く'; a.style.marginLeft = '8px';
   bar.appendChild(a);
   if (ZIP_URL) { const z = document.createElement('a'); z.href = ZIP_URL; z.target = '_blank'; z.rel = 'noopener'; z.textContent = 'ドライブの ZIP を開く'; z.style.marginLeft = '8px'; bar.appendChild(z); }
   c.append(h, p, bar);
+  if (!ext && !/iPhone|iPad|Android/.test(navigator.userAgent)) c.appendChild(extGuide());
   return c;
+}
+/** 拡張機能の入れ方（パソコンの Chrome で最初に1回） */
+function extGuide() {
+  const d = document.createElement('details'); d.style.marginTop = '10px';
+  const s = document.createElement('summary'); s.textContent = 'オークタウンへの登録も自動にする（最初に1回だけ準備）'; s.style.cursor = 'pointer';
+  const o = document.createElement('ol'); o.className = 'hint'; o.style.cssText = 'padding-left:20px;line-height:1.9';
+  const a = document.createElement('a'); a.href = 'auctown-ext.zip'; a.download = 'auctown-ext.zip'; a.textContent = '拡張機能をダウンロード';
+  const l1 = document.createElement('li'); l1.append(a, 'して、展開する（Windows は右クリック →「すべて展開」）。展開したフォルダは、このあとも消さずに置いておく');
+  o.appendChild(l1);
+  ['Chrome のアドレス欄に chrome://extensions と入れて開く', '右上の「デベロッパー モード」をオンにする', '「パッケージ化されていない拡張機能を読み込む」を押し、展開した中の「extension」フォルダを選ぶ', 'このページを読み込み直す（「○件をオークタウンに登録」ボタンに変わります）']
+    .forEach(t => { const li = document.createElement('li'); li.textContent = t; o.appendChild(li); });
+  d.append(s, o);
+  return d;
+}
+/** 作った ZIP を拡張機能に渡し、オークタウンの出品予定商品リストに入るまで待つ。入った ZIP の商品には、その都度「登録済み」の印をつける */
+function sendToAuctown(zips) {
+  return new Promise(resolve => {
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7), out = { saved: [], unsure: [], error: '', markNg: [] };
+    let timer = 0, chain = Promise.resolve();
+    const leave = e => { e.preventDefault(); e.returnValue = ''; };
+    const finish = () => { clearTimeout(timer); window.removeEventListener('message', on); chain.then(() => { window.removeEventListener('beforeunload', leave); resolve(out); }); };
+    const post = m => window.postMessage(Object.assign({ from: 'auctown-tool', id: id }, m), location.origin);
+    let now = 0, saving = false;
+    const alive = () => { clearTimeout(timer); timer = setTimeout(() => { post({ t: 'cancel' }); if (saving) out.unsure = zips[now].nos; out.error = 'オークタウンから2分たっても返事がありません'; finish(); }, 120000); };
+    const on = e => {
+      const m = e.data; if (e.source !== window || e.origin !== location.origin || !m || m.from !== 'auctown-ext' || m.id !== id) return;
+      alive();
+      if (m.t === 'progress') { now = m.idx; saving = m.phase === 'saving'; busy(saving ? 'オークタウンの出品予定商品リストに保存しています...' : 'オークタウンが内容を確かめています...'); }
+      else if (m.t === 'saved') {
+        saving = false; now = m.idx + 1; const nos = zips[m.idx].nos; out.saved.push(...nos);
+        chain = chain.then(async () => { for (const no of nos) { try { await call('apiMarkAuctown', no, true); } catch (err) { out.markNg.push(no); } } });
+        if (m.last) finish();
+      } else if (m.t === 'fail') { out.error = m.text; if (m.unsure) out.unsure = zips[m.idx].nos; finish(); }
+    };
+    window.addEventListener('message', on); window.addEventListener('beforeunload', leave); alive();
+    busy('オークタウンに登録しています...（開いたタブは触らずにお待ちください）');
+    post({ t: 'start', zips: zips.map(z => ({ name: z.name, blob: z.blob, count: z.nos.length })) });
+  });
+}
+async function toggleAuctown(it) {
+  if (it.auctown && !confirm(`${it.no} の「オークタウン登録済み」の印を外しますか？\n次に登録すると、もう一度入ります。オークタウンに残っている分は、先に消してください。`)) return;
+  busy('保存しています...');
+  try { await call('apiMarkAuctown', it.no, !it.auctown); await refreshList(); } catch (e) { showMsg(errText(e)); }
+  busy('');
 }
 function catIdFromOthers(it) {
   if (it.catId || !it.category) return it.catId || '';
@@ -1859,9 +1910,9 @@ async function zipImage(f) {
     return await new Promise(r => c.toBlob(b => r(b || f), 'image/jpeg', 0.88));
   } catch (e) { return f; }
 }
-async function makeAuctownZip() {
+async function makeAuctownZip(send) {
   if (!window.Encoding || !window.JSZip) { showMsg('部品を読み込めませんでした。ページを読み込み直してください'); return; }
-  const list = STATE.items.filter(it => it.status === '出品OK');
+  const list = STATE.items.filter(it => it.status === '出品OK' && !it.auctown); // オークタウンに入れた商品は、二重にならないよう外す
   const s = await API.getSettings();
   const ok = [], ng = [];
   try {
@@ -1895,23 +1946,39 @@ async function makeAuctownZip() {
       zip.file('auctown.csv', API.toSjis(csv, Encoding));
       groups[g].forEach(it => it.files.forEach((f, k) => zip.file(it.photos[k], f)));
       const blob = await zip.generateAsync({ type: 'blob' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a'); a.href = url; a.download = `auctown_${stamp}${groups.length > 1 ? '_' + (g + 1) : ''}.zip`;
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-      zips.push({ name: a.download, blob: blob });
+      const name = `auctown_${stamp}${groups.length > 1 ? '_' + (g + 1) : ''}.zip`;
+      if (!send) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href = url; a.download = name;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      }
+      zips.push({ name: name, blob: blob, nos: groups[g].map(it => it.no) });
     }
-    ZIPPED = ok.map(it => it.no);
+    if (!send) ZIPPED = ok.map(it => it.no);
     // ドライブにも入れる。失敗しても、ダウンロードした ZIP は使える
     let saved = '\nGoogleドライブの「オークタウン用ZIP」フォルダにも入れました。', driveNg = false;
     try { busy('ZIP を Googleドライブに入れています...'); ZIP_URL = await call('apiSaveZip', zips); }
-    catch (e) { driveNg = true; saved = '\nGoogleドライブには入れられませんでした（ダウンロードした ZIP は使えます）：' + errText(e); }
+    catch (e) { driveNg = true; saved = '\nGoogleドライブには入れられませんでした' + (send ? '' : '（ダウンロードした ZIP は使えます）') + '：' + errText(e); }
+    if (send) {
+      const r = await sendToAuctown(zips);
+      await refreshList().catch(() => {}); busy('');
+      const lines = [];
+      if (r.saved.length) lines.push(`${r.saved.length}件をオークタウンの出品予定商品リストに登録しました（${r.saved.join('・')}）。オークタウンで内容を確かめて出品してください。`);
+      if (r.error) lines.push('オークタウンへの登録が止まりました：' + r.error);
+      if (r.unsure.length) lines.push(`登録できたか分からない商品：${r.unsure.join('・')}。オークタウンの出品予定商品リストを見て、入っていれば一覧の「登録済みにする」を押してください（二重登録を防ぐため）。`);
+      if (r.markNg.length) lines.push(`登録はできましたが、印をつけられなかった商品：${r.markNg.join('・')}。一覧の「登録済みにする」を押してください（二重登録を防ぐため）。`);
+      if (ng.length) lines.push('入れられなかった商品（詳細画面で直してください）：\n' + ng.join('\n'));
+      if (driveNg) lines.push(saved.trim());
+      showMsg(lines.join('\n'), r.error || r.markNg.length || ng.length || driveNg ? 'err' : 'info');
+      return;
+    }
     busy(''); renderList();
     showMsg(`ZIP を${groups.length}個作りました（${ok.length}件）。` + saved + (ng.length ? `\n入れられなかった商品（詳細画面で直してください）：\n${ng.join('\n')}` : ''), ng.length || driveNg ? 'err' : 'info');
   } catch (e) { busy(''); showMsg(errText(e)); }
 }
-async function markZippedListed() {
-  const nos = ZIPPED.slice();
+async function markZippedListed(nos) {
+  if (!confirm(`${nos.join('・')} を出品済にしますか？\nヤフオクに出品できたものだけにしてください。`)) return;
   try {
     for (let i = 0; i < nos.length; i++) { busy(`出品済にしています（${i + 1}/${nos.length}）...`); await call('apiMarkListed', nos[i], true); delete SHARE[nos[i]]; }
     ZIPPED = []; await refreshList(); toast(`${nos.length}件を出品済にしました`);

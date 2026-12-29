@@ -913,7 +913,8 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: known(productName
       const genTitle = String((o[i] || [])[0] || '');
       const title = String((sCol[i] || [])[0] || genTitle).trim();
       const u = uw[i] || [], h = ahai[i] || [];
-      const price = priceOf(u[0], toNum((ac[i] || [])[1]), toNum((ac[i] || [])[2]), parseOpts((akal[i] || [])[3]));
+      const opts = parseOpts((akal[i] || [])[3]);
+      const price = priceOf(u[0], toNum((ac[i] || [])[1]), toNum((ac[i] || [])[2]), opts);
       items.push({
         no: no,
         name: String(bd[i][1] || ''),
@@ -931,7 +932,8 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: known(productName
         relistAt: String(h[1] || ''),
         listedAt: String(u[1] || ''),
         soldAt: String((akal[i] || [])[0] || ''),
-        deal: String((akal[i] || [])[1] || '')
+        deal: String((akal[i] || [])[1] || ''),
+        auctown: opts['オークタウン登録'] || ''
       });
     }
     return items.reverse();
@@ -1311,6 +1313,13 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: known(productName
     return apiGetItem(no);
   }
 
+  /** オークタウンの出品予定商品リストに入れた印をつける（flag=false で外す）。印のある商品は次の ZIP に入れない */
+  async function apiMarkAuctown(no, flag) {
+    const row = await findRowByNo(no), r = await readRow(row), opts = parseOpts(r[COL.OPT - 1]);
+    opts['オークタウン登録'] = flag ? nowText() : '';
+    await setCells(row, { [COL.OPT]: await optsText(opts), [COL.UPDATED]: nowText(), [COL.HISTORY]: addHistoryText(r[COL.HISTORY - 1], flag ? 'オークタウンに登録' : 'オークタウン登録の印を外す') });
+  }
+
   /** ツールを使う前からある行（ステータスが空）を、まとめて「出品済」にする。返り値は件数 */
   async function apiMarkOldListed() {
     const [b, u] = await batchGet([`${q(DB_SHEET)}!B${FIRST_ROW}:B`, `${q(DB_SHEET)}!U${FIRST_ROW}:U`]);
@@ -1653,8 +1662,8 @@ JSONのみで出力: {"startPrice": 数字か空欄, "buyPrice": 数字, "reason
     'ゆうパケット', 'ゆうパック', 'ゆうパケットポストmini', 'ゆうパケットプラス', '発送までの日数', '受け取り後決済サービス', '海外発送'];
   const AUCTOWN_ALIAS = { 'yahoo!簡単決済': 'Yahoo!かんたん決済', 'Yahoo!簡単決済': 'Yahoo!かんたん決済', '悪い評価の割合で制限': '悪い評価の割合での制限' };
   // 商品ごとに変えられる出品の項目（CSV の列名）。変えたものだけ「出品の設定」列に残し、ほかは共通の設定に従う
-  // 販売形式＝オークション（印がなければ即決のみ）、定価＝調べた定価と根拠、カテゴリ固定＝自分で選んだ（文を直しても変えない）は、このツールだけの印で CSV には出ない
-  const OPT_KEYS = ['販売形式', 'カテゴリ固定', '定価', '定価の根拠', '個数', '終了時間', '値下げ交渉', '自動再出品', '送料負担', '発送方法'];
+  // 販売形式＝オークション（印がなければ即決のみ）、定価＝調べた定価と根拠、カテゴリ固定＝自分で選んだ（文を直しても変えない）、オークタウン登録＝出品予定商品リストに入れた日時（次の ZIP から外す）は、このツールだけの印で CSV には出ない
+  const OPT_KEYS = ['販売形式', 'カテゴリ固定', '定価', '定価の根拠', '個数', '終了時間', '値下げ交渉', '自動再出品', '送料負担', '発送方法', 'オークタウン登録'];
   // 発送方法は1つだけ選ぶ。CSV では、この列のうち選んだものだけ「はい」にする
   // ゆうパケットポストは「ゆうパケット」の列で出す（オークタウンの登録画面の項目名が「ゆうパケット・ゆうパケットポスト」。ヤフオクも、出品時はゆうパケットを選び、発送のときに郵便ポストを選ぶ。12/29 確認）
   // 画面で選べるのは「ゆうパケットポスト」だけにし、「ゆうパケット」は出さない
@@ -1826,7 +1835,7 @@ JSONのみで出力: {"category": "大分類 > … > 一番下"}` }], true);
     unlocked,
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, loginLeft: loginLeft, setupSheets: setupSheets, onLoginNeeded: null,
     apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiListInbox, apiClaimInbox, apiInboxFiles, apiInboxError, apiInboxRetry, apiDeleteInbox, apiReserveNo, apiReleaseNo, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal, apiSetAddUrl,
-    apiMarkListed, apiApprove, apiMarkOldListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiFindListPrice, apiGetPhotos, apiPrefetchPhotos, apiSavePhotoOrder, apiFitTitle, apiAddPhotos, apiGetRefPhotos, apiAddRefPhotos, apiDeleteRefPhoto, apiUseRefAsListing, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
+    apiMarkListed, apiApprove, apiMarkAuctown, apiMarkOldListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiFindListPrice, apiGetPhotos, apiPrefetchPhotos, apiSavePhotoOrder, apiFitTitle, apiAddPhotos, apiGetRefPhotos, apiAddRefPhotos, apiDeleteRefPhoto, apiUseRefAsListing, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
     getSettings, auctownProblems, buildAuctownCsv, toSjis, apiSaveZip, loadCategories, matchCategory, resolveCategory, parseMarket, apiRefreshCategory, apiFillCategoryId,
     _test: { cutTitle, colL, toNum, yen, folderName, parseJsonLoose, addHistoryText, isTrue }
   };

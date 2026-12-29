@@ -13,6 +13,8 @@ trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/site"
 git archive HEAD index.html api.js manifest.json icons data | tar -x -C "$stage/site"
 git show HEAD:cloudflare/_worker.js > "$stage/site/_worker.js"
+# オークタウン登録用の Chrome 拡張機能（ツールの一覧「出品待ち」からダウンロードする）
+git archive --format=zip -o "$stage/site/auctown-ext.zip" HEAD extension
 # 版の名前を入れる（開きっぱなしの古い画面に「新しい版が出ています」と出すため）
 ver=$(git rev-parse --short=12 HEAD)
 grep -q '__VERSION__' "$stage/site/index.html" || { echo "index.html に版の印（__VERSION__）がありません" >&2; exit 1; }

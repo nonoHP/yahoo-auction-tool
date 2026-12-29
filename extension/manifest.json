@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "ヤフオク出品ツール → オークタウン登録",
+  "version": "1.0",
+  "description": "ヤフオク出品ツールで作った ZIP を、オークタウンの出品予定商品リストに登録する（ヤフオクへの出品はしない）",
+  "permissions": ["storage"],
+  "host_permissions": ["https://auctown.jp/*", "https://yahoo-auction-tool.pages.dev/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    { "matches": ["https://yahoo-auction-tool.pages.dev/*"], "js": ["tool.js"], "run_at": "document_start" },
+    { "matches": ["https://auctown.jp/*"], "js": ["auctown.js"], "run_at": "document_idle" }
+  ]
+}

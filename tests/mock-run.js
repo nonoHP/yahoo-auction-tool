@@ -442,6 +442,11 @@ const ok = (label) => console.log('OK  ' + label);
     const id = u1.split('/').pop(); assert.strictEqual(u1, u2, 'フォルダは1つだけ'); assert.strictEqual(files[id].name, 'オークタウン用ZIP'); assert.deepStrictEqual(files[id].parents, ['PARENT']);
     assert.deepStrictEqual(Object.values(files).filter(f => (f.parents || []).includes(id)).map(f => f.name), ['auctown_a_1.zip', 'auctown_a_2.zip', 'auctown_b.zip']); }
   ok('ZIP をドライブの「オークタウン用ZIP」に入れる');
+  { const no = 'G0002', li = async () => (await API.apiListItems()).find(i => i.no === no).auctown, before = (await API.apiGetItem(no)).opts;
+    assert.strictEqual(await li(), ''); await API.apiMarkAuctown(no, true); assert(await li(), '登録済みの印');
+    const x = await API.apiGetItem(no); assert(!API.buildAuctownCsv([{ ...x, photos: [] }], await API.getSettings()).includes('オークタウン登録'), 'CSV には出ない');
+    await API.apiMarkAuctown(no, false); assert.strictEqual(await li(), ''); assert.deepStrictEqual((await API.apiGetItem(no)).opts, before, 'ほかの設定は変わらない'); }
+  ok('オークタウン登録済みの印');
   ok('CSV で使えない文字は、似た文字に直す（? に化けない）');
 
   // 出品前は、オークション形式の印がなければ即決のみ（前に入った開始価格は使わない）。出品済みにするとき台帳もそろえる
