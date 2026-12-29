@@ -15,6 +15,9 @@ global.FileReader = class {
   readAsDataURL(blob) { blob.arrayBuffer().then(b => { this.result = `data:${blob.type};base64,` + Buffer.from(b).toString('base64'); this.onload(); }); }
 };
 localStorage.setItem('yahooTool.cfg', JSON.stringify({ sheetId: 'SHEET', folderId: 'PARENT', clientId: 'CID', geminiKey: 'KEY', test: true }));
+// 再試行などの待ち時間は、相手が偽物なので全部同じ割合（1/20）に縮める。待つ順番は変わらない
+const realSetTimeout = global.setTimeout;
+global.setTimeout = (f, ms, ...a) => realSetTimeout(f, (ms || 0) / 20, ...a);
 sessionStorage.setItem('yahooTool.token', JSON.stringify({ token: 'TOKEN', exp: Date.now() + 3600e3 }));
 
 // ---------- 偽のスプレッドシート ----------
@@ -84,6 +87,7 @@ function geminiAnswer(body) {
   if (text.includes('「商品名」「型式」')) return JSON.stringify({ productName: 'ポータブル/モニター', model: 'PM-15', manufacturer: 'テック', year: '2024', type: '家電・PC周辺' });
   if (text.includes('の仕様をWeb知識')) return '・画面：15.6インチ\n・端子：USB-C';
   if (text.includes('URLのページを読み')) return '・重さ：700g';
+  if (text.includes('# カテゴリの候補')) return JSON.stringify({ n: 0 });
   if (text.includes('上限を超えています')) return JSON.stringify({ title: shortTitles.shift() || '' });
   if (text.includes('修正指示が入りました') && longTitle) return JSON.stringify({ title: longTitle, description: '直した説明' });
   if (text.includes('修正指示が入りました')) return JSON.stringify({ title: '【美品】テック★モニター★PM-15', description: '直した説明' });
@@ -420,6 +424,36 @@ const ok = (label) => console.log('OK  ' + label);
     assert.deepStrictEqual([cell(x, '開始価格'), cell(x, '値下げ交渉'), x.opts['個数']], ['1000', 'いいえ', '2'], 'オークション形式では値下げ交渉を使えない');
     assert(API.auctownProblems({ ...x, startPrice: '', buyPrice: '' }, s).includes('価格がない')); }
   ok('即決のみ（標準）・オークション形式・出品の項目がCSVに入る');
+
+  // 出品前は、オークション形式の印がなければ即決のみ（前に入った開始価格は使わない）。出品済みにするとき台帳もそろえる
+  { const sh = sheets['2026'], i = sh.findIndex(x => x && x[1] === 'G0002'), keep = sh[i].slice(), row = sh[i];
+    row[20] = '生成済'; row[28] = '1280'; row[29] = '2480'; row[39] = '';
+    let x = await API.apiGetItem('G0002'); assert.deepStrictEqual([x.startPrice, x.buyPrice], ['', '2480']);
+    const li = (await API.apiListItems()).find(v => v.no === 'G0002'); assert.deepStrictEqual([li.startPrice, li.buyPrice], ['', '2480']);
+    row[29] = ''; x = await API.apiGetItem('G0002'); assert.deepStrictEqual([x.startPrice, x.buyPrice], ['', '1280'], '開始価格しかなければ、それを即決に');
+    x = await API.apiMarkListed('G0002', true); assert.deepStrictEqual([x.startPrice, x.buyPrice], ['', '1280']);
+    row[28] = '900'; row[29] = '2000'; x = await API.apiGetItem('G0002'); assert.strictEqual(x.startPrice, '900', '出品済みの昔のオークションはそのまま');
+    assert(API.buildAuctownCsv([{ ...x, desc: 'x', photos: [] }], await API.getSettings()).includes('自動再出品'), '再出品の列');
+    sh[i] = keep; }
+  ok('標準は即決のみ（印のない開始価格は使わない）');
+
+  // カテゴリ：番号は裏で決める。文を直したら合わせ、自分で選んだものは変えない
+  { const sh = sheets['2026'], i = sh.findIndex(x => x && x[1] === 'G0002'), keep = sh[i].slice(); sh[i][20] = '生成済'; sh[i][39] = '';
+    const f0 = global.fetch; let pick = 0, path = '';
+    global.fetch = async (url, opts) => {
+      if (String(url) === 'data/categories.tsv') return new Response('11\t家電 > カメラ > デジタルカメラ\n12\t家電 > カメラ > フィルムカメラ\n13\t本 > 雑誌\n');
+      if (String(url).includes('generateContent')) { const t = JSON.parse(opts.body).contents[0].parts[0].text; const a = v => res(200, { candidates: [{ content: { parts: [{ text: JSON.stringify(v) }] } }] });
+        if (t.includes('# カテゴリの候補')) return a({ n: t.split('\n').filter(l => /^\d+\. /.test(l)).findIndex(l => l.includes('フィルム')) + 1 && pick ? t.split('\n').filter(l => /^\d+\. /.test(l)).findIndex(l => l.includes('フィルム')) + 1 : 0 });
+        if (t.includes('合うカテゴリを、ヤフオクの実際の')) return a({ category: path }); }
+      return f0(url, opts); };
+    path = '家電 > カメラ > デジタルカメラ'; let x = await API.apiRefreshCategory('G0002'); assert.deepStrictEqual([x.category, x.catId], [path, '11']);
+    path = '家電 > カメラ > 古いカメラ'; x = await API.apiRefreshCategory('G0002'); assert.strictEqual(x.catId, '11', '決められなければ今のまま');
+    pick = 1; x = await API.apiRefreshCategory('G0002'); assert.deepStrictEqual([x.category, x.catId], ['家電 > カメラ > フィルムカメラ', '12'], '近いものから選ぶ');
+    x = await API.apiUpdateListing('G0002', { category: '本 > 雑誌', catId: '', buyPrice: '500', catByHand: true, opts: {} }); assert.deepStrictEqual([x.catId, x.opts['カテゴリ固定']], ['13', 'はい'], '番号は裏で決まる');
+    path = '家電 > カメラ > デジタルカメラ'; x = await API.apiRefreshCategory('G0002'); assert.strictEqual(x.catId, '13', '自分で選んだものは変えない');
+    x = await API.apiUpdateListing('G0002', { category: x.category, catId: x.catId, buyPrice: '500', opts: { '個数': '1' } }); assert.strictEqual(x.opts['カテゴリ固定'], 'はい', '別の項目を保存しても印は残る');
+    global.fetch = f0; sh[i] = keep; }
+  ok('カテゴリを裏で決める・文に合わせて直す・自分で選んだものは守る');
 
   // 商品名が不明のとき、参考サイトから特定して台帳に入れる。URLを読めなければ知らせる
   { const sh = sheets['2026'], row = sh.find(x => x && x[1] === 'G0002'), keep = row.slice(); row[2] = '不明'; row[3] = '不明';

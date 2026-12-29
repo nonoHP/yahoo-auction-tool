@@ -112,7 +112,9 @@ try{if(location.hostname==='nonohp.github.io'){
   #dThumbs .ph .n { position:absolute; left:3px; top:3px; min-width:20px; height:20px; border-radius:10px; background:var(--main); color:#fff; font-size:12px; font-weight:bold; display:flex; align-items:center; justify-content:center; pointer-events:none; }
   #dThumbs .ph.dropL { box-shadow:-4px 0 0 var(--main); } #dThumbs .ph.dropR { box-shadow:4px 0 0 var(--main); }
   .fmt { display:flex; align-items:center; gap:8px; margin:6px 0 2px; font-size:14px; } .fmt input { width:20px; height:20px; margin:0; }
-  .shipChips .chip { font-size:13px; padding:6px 10px; }
+  .shipRow { display:flex; align-items:center; justify-content:space-between; gap:8px; } .shipRow b { font-size:14px; }
+  #fShip { border:2px solid var(--main); border-radius:10px; padding:10px 12px; margin-top:6px; } #fShip label { display:flex; align-items:center; gap:10px; padding:7px 0; font-size:14px; } #fShip input { width:20px; height:20px; margin:0; }
+  .chkBox { overflow-y:auto; padding:2px 4px 0 2px; }
   .drop { border:2px dashed #b9c4d3; border-radius:10px; padding:14px 10px; text-align:center; color:var(--sub); font-size:13px; margin:8px 0; }
   body.dragRef .drop { border-color:var(--main); background:#eaf3ff; color:var(--main); font-weight:bold; }
   .cands { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
@@ -268,19 +270,11 @@ try{if(location.hostname==='nonohp.github.io'){
       <button class="btn wide hidden" id="btnReady" style="margin-top:10px" onclick="openFilter('出品待ち')"></button>
       <button class="btn wide hidden" id="btnAction" style="margin-top:8px" onclick="openFilter('要対応')"></button>
     </div>
+    <div id="refSlotHome"></div>
     <div class="card hidden" id="oldCard">
       <h2>昔の商品（ツールを使う前の行）</h2>
       <p class="hint" id="oldText"></p>
       <button class="btn wide" style="margin-top:8px" onclick="markOldListed()">まとめて「出品済」にする</button>
-    </div>
-    <div class="card">
-      <h2>スマホの撮影ページ</h2>
-      <p class="hint">スマホではこのページを開いて、写真とその場で分かること（状態・メモ）を入れて送るだけです。スマホのホーム画面に追加しておくと便利です。</p>
-      <div class="copyline" style="margin-top:8px"><input type="text" id="shootUrl" readonly><button class="btn sm" onclick="copyText($('shootUrl').value)">コピー</button></div>
-      <div class="row" style="margin-top:8px">
-        <a class="btn" id="shootLink" href="#shoot">撮影ページを開く</a>
-        <button class="btn" id="shootShare" onclick="navigator.share({ title: 'ヤフオク 撮影', url: $('shootUrl').value }).catch(() => {})">送る</button>
-      </div>
     </div>
   </section>
 
@@ -341,6 +335,15 @@ try{if(location.hostname==='nonohp.github.io'){
 
   <!-- ===== 設定（このブラウザにだけ保存） ===== -->
   <section id="viewSettings" class="hidden">
+    <div class="card">
+      <h2>スマホの撮影ページ</h2>
+      <p class="hint">スマホではこのページを開いて、写真とその場で分かること（状態・メモ）を入れて送るだけです。スマホのホーム画面に追加しておくと便利です。</p>
+      <div class="copyline" style="margin-top:8px"><input type="text" id="shootUrl" readonly><button class="btn sm" onclick="copyText($('shootUrl').value)">コピー</button></div>
+      <div class="row" style="margin-top:8px">
+        <a class="btn" id="shootLink" href="#shoot">撮影ページを開く</a>
+        <button class="btn" id="shootShare" onclick="navigator.share({ title: 'ヤフオク 撮影', url: $('shootUrl').value }).catch(() => {})">送る</button>
+      </div>
+    </div>
     <div class="card">
       <h2>写真</h2>
       <div class="toggle"><input type="checkbox" id="cAutoEdit" onchange="saveSettings()"><label for="cAutoEdit">撮った写真を自動で整える（明るさ・メリハリ・色かぶり・くっきり。背景や構図はそのまま）</label></div>
@@ -417,24 +420,24 @@ try{if(location.hostname==='nonohp.github.io'){
       </details>
       <label class="lb">ヤフオクの商品の状態</label>
       <select id="fYCond" onchange="listingDirty()"></select>
-      <label class="lb">カテゴリ（AIの案。ヤフオクで正しいか確かめてください）</label>
-      <div class="copyline"><textarea id="fCategory" class="grow" rows="1" oninput="growText(this); listingDirty()"></textarea><button class="btn sm" onclick="copyField('fCategory','カテゴリ')">コピー</button></div>
-      <label class="lb">カテゴリID（オークタウン用。登録のとき自動で入る。違うときは「候補」から選ぶ）</label>
-      <div class="copyline"><input type="text" id="fCatId" inputmode="numeric" placeholder="例：2084245309" oninput="listingDirty()"><button class="btn sm" onclick="findCatId()">候補</button></div>
+      <label class="lb">カテゴリ（タイトルや説明文を変えると、自動で合わせます）</label>
+      <div class="copyline"><textarea id="fCategory" class="grow" rows="1" oninput="growText(this); $('fCatId').value = ''; STATE.catByHand = true; listingDirty()"></textarea><button class="btn sm" onclick="findCatId()">ほかの候補</button></div>
+      <input type="hidden" id="fCatId">
       <div id="catCands"></div>
       <div class="grid2">
         <div><label class="lb">返品</label><select id="fReturn" onchange="setReturnText(this.value === '1'); listingDirty()"><option value="">返品不可</option><option value="1">返品可</option></select></div>
         <div><label class="lb">送料の負担</label><select id="fShipPay" onchange="listingDirty(); toast('説明文の「②発送について」も合っているか見てください')"><option>出品者</option><option>落札者</option></select></div>
         <div><label class="lb">発送までの日数</label><select id="fShipDays" onchange="listingDirty()"></select></div>
-        <div><label class="lb">発送元（「設定」シートで変える）</label><div id="fFrom" style="padding:9px 0;font-size:14px"></div></div>
+        <div><label class="lb">発送元</label><div id="fFrom" style="padding:9px 0;font-size:14px"></div></div>
         <div><label class="lb">個数</label><select id="fQty" onchange="listingDirty()"></select></div>
         <div id="negoBox"><label class="lb">値下げ交渉</label><select id="fNego" onchange="listingDirty()"><option value="いいえ">受け付けない</option><option value="はい">受け付ける</option></select></div>
         <div><label class="lb">出品期間（日）</label><input type="number" id="fDuration" min="2" max="7" oninput="listingDirty()"></div>
         <div><label class="lb">終了する時刻</label><select id="fEnd" onchange="listingDirty()"></select></div>
         <div><label class="lb">売れなかったとき自動で再出品</label><select id="fAuto" onchange="listingDirty()"></select></div>
       </div>
-      <label class="lb">発送方法（押して選ぶ）</label>
-      <div class="chips shipChips" id="fShip"></div>
+      <label class="lb">発送方法</label>
+      <div class="shipRow"><b id="shipNow"></b><button class="btn sm" id="shipEdit" onclick="editShip(true)">変える</button></div>
+      <div id="fShip" class="hidden"></div>
       <p class="hint">返品・送料・発送方法などは、オークタウンの ZIP にそのまま入ります。AppTool では「まとめてコピー」の文に入るので、見ながら選んでください。</p>
       <button class="btn ok wide hidden" id="btnSaveListing" onclick="saveAll()" style="margin-top:10px">変更を保存</button>
     </div>
@@ -477,9 +480,9 @@ try{if(location.hostname==='nonohp.github.io'){
       <button class="btn wide" style="margin-top:8px" onclick="generate(true)">最初から作り直す</button>
     </div>
     </div>
-    <div class="o5">
+    <div class="o5" id="refSlot">
     <!-- 参考画像（購入ページの写真など。出品用の写真とは別。出品文を作り直すときだけ AI に渡す） -->
-    <div class="card">
+    <div class="card" id="refCard">
       <div class="row" style="justify-content:space-between">
         <h2 style="margin:0">参考にするサイト・画像</h2>
         <button class="btn sm" onclick="document.getElementById('addRefPhotos').click()">＋ ファイルから</button>
@@ -682,7 +685,7 @@ async function prepareSheets() {
 }
 
 window.addEventListener('beforeunload', (e) => {
-  if (Object.keys(ORDER.wait).length || QUEUE.some(q => q.state === '待ち' || q.state === '処理中' || (SHOOT && q.state === 'エラー' && !q.origId))) { e.preventDefault(); e.returnValue = ''; } // 撮影ページの送れていない写真は閉じると消える
+  if (Object.keys(ORDER.wait).length || CAT.n > 0 || QUEUE.some(q => q.state === '待ち' || q.state === '処理中' || (SHOOT && q.state === 'エラー' && !q.origId))) { e.preventDefault(); e.returnValue = ''; } // 撮影ページの送れていない写真は閉じると消える
 });
 
 // 広い画面では、左に一覧（とりまとめ か 一覧）・右に商品の中身を並べる
@@ -710,6 +713,8 @@ function showTab(name, keepScroll) {
   $('tabSettings').classList.toggle('on', name === 'settings');
   $('tabHome').classList.toggle('on', home || (name === 'detail' && STATE.side === 'home'));
   $('tabList').classList.toggle('on', list || (name === 'detail' && STATE.side === 'list'));
+  // 参考の欄は、広い画面のとりまとめでは左の一覧の下に置く
+  const slot = $(split && home && detail ? 'refSlotHome' : 'refSlot'); if ($('refCard').parentNode !== slot) slot.appendChild($('refCard'));
   setHeaderH();
   if (home) renderHome();
   if (list && changed) renderList();
@@ -1168,6 +1173,7 @@ function renderHome() {
   $('flowHint').textContent = local ? '整理が終わるまで、この画面を閉じないでください。確認は先に進めて大丈夫です。' : '';
 
   const box = $('flowList'); box.innerHTML = '';
+  const oldTop = $('chkBox') ? $('chkBox').scrollTop : 0;
   const group = (title, rows) => { if (!rows.length) return; const h = document.createElement('div'); h.className = 'fg'; h.textContent = `${title}（${rows.length}）`; box.append(h, ...rows); };
   const cur = STATE.current && !$('viewDetail').classList.contains('hidden') ? STATE.current.no : '';
   const itemRow = (it, cls, sub) => {
@@ -1181,7 +1187,15 @@ function renderHome() {
     : flowRow('err', numbered(q), '写真は届いています。説明文が作れませんでした：' + (q.error || '理由不明'),
       [['もう一度', () => retryItem(q).then(() => runQueue()).catch(e => showMsg(errText(e)))]].concat(q.origId ? [['削除', () => deleteInbox(q)]] : [])))
     .concat(badItems.map(it => itemRow(it, 'err', '登録は済み。説明文が作れませんでした（押して「出品文を作る」）'))));
-  group('確認待ち', check.map(it => itemRow(it, 'chk', '✓ 説明文まで完了')));
+  // 確認待ちは3件分だけ見せて、残りは枠の中でスクロール
+  const rows = check.map(it => itemRow(it, 'chk', '✓ 説明文まで完了')), cb = document.createElement('div'); cb.className = 'chkBox'; cb.id = 'chkBox'; cb.append(...rows);
+  if (rows.length) group('確認待ち', [cb]), box.querySelector('#chkBox').previousSibling.textContent = `確認待ち（${rows.length}）`;
+  if (rows.length > 3 && cb.offsetParent) {
+    cb.style.maxHeight = (rows[2].offsetTop + rows[2].offsetHeight - rows[0].offsetTop + 5) + 'px'; cb.scrollTop = oldTop;
+    const on = rows.find(x => x.classList.contains('cur'));
+    if (on && STATE.shownCur !== cur) { const y = on.offsetTop - rows[0].offsetTop; if (y < cb.scrollTop || y + on.offsetHeight > cb.scrollTop + cb.clientHeight) cb.scrollTop = y; }
+    STATE.shownCur = cur;
+  }
   // 登録できたのに一覧を読み直せなかったもの
   group('登録できました', is('完了').filter(q => !STATE.items.some(it => it.no === q.no)).map(q => flowRow('chk', `${q.no} ${q.name}`, '✓ 説明文まで完了', null, () => loadDetail(q.no))));
   group('アップロード中', sending.map(q => flowRow('work', q.label, 'スマホから写真を送っています…')));
@@ -1220,7 +1234,7 @@ async function okNext() {
   showMsg(''); busy('保存しています...');
   const ahead = next ? call('apiGetItem', next.no).catch(() => null) : null;
   try {
-    await saveEdits();
+    await saveEdits(true);
     await call('apiApprove', no, true);
     const it = STATE.items.find(x => x.no === no); if (it) it.status = '出品OK';
     cur.status = '出品OK';
@@ -1425,10 +1439,32 @@ function itemFlags(it) {
   if (!it.model || it.model === '不明') f.push('型式が不明');
   if (!it.startPrice && !it.buyPrice) f.push('価格が空');
   if (!it.yahooCondition) f.push('商品の状態が未選択');
-  if (!it.catId) f.push('カテゴリIDが空');
+  if (!it.catId) f.push('カテゴリが決まっていません');
   return f;
 }
 
+/** 上の要約（価格・状態・カテゴリ）と、出品前に見てほしいところ */
+function drawSum(item) {
+  $('dSum').textContent = [isAuction(item) ? priceText(item) : priceText(item) + '（即決のみ）', item.yahooCondition || '状態 未選択', item.returnable ? '返品可' : '返品不可', item.category].filter(Boolean).join('　／　');
+  const review = item.status === '生成済';
+  const fl = $('dFlags'); fl.innerHTML = '';
+  if (review) itemFlags(item).forEach(t => { const e = document.createElement('span'); e.className = 'flag'; e.textContent = '⚠ ' + t; fl.appendChild(e); });
+}
+// カテゴリの自動合わせ：裏で1件ずつ。ZIP を作る前に終わるのを待つ
+const CAT = { running: Promise.resolve(), n: 0, tried: {} };
+function catJob(api, no) {
+  CAT.n++;
+  CAT.running = CAT.running.then(() => call(api, no)).then(it => {
+    const row = STATE.items.find(x => x.no === no); if (row) { row.category = it.category; row.catId = it.catId; }
+    const cur = STATE.current;
+    if (!cur || cur.no !== no || STATE.catByHand) return;
+    cur.category = it.category; cur.catId = it.catId; cur.opts = it.opts;
+    $('fCategory').value = it.category; $('fCatId').value = it.catId; growText($('fCategory')); drawSum(cur);
+  }).catch(e => { toast(`${no} のカテゴリを合わせられませんでした。「ほかの候補」から選んでください`); }).finally(() => { CAT.n--; });
+  return CAT.running;
+}
+/** カテゴリに関わる部分（タイトルと、説明文の②より前） */
+function catText(title, desc) { return String(title).trim() + '\n' + String(desc).split(/[②③]/)[0]; }
 function openDetail(item, keepPhotos) {
   STATE.current = item;
   STATE.dirty = false; STATE.listingDirty = false;
@@ -1446,13 +1482,11 @@ function openDetail(item, keepPhotos) {
       links.appendChild(a);
     });
 
-  $('dSum').textContent = [isAuction(item) ? priceText(item) : priceText(item) + '（即決のみ）', item.yahooCondition || '状態 未選択', item.returnable ? '返品可' : '返品不可', item.category].filter(Boolean).join('　／　');
+  drawSum(item);
   const review = item.status === '生成済';
   $('reviewBar').classList.toggle('hidden', !item.hasGenerated || !(review || item.status === '出品OK'));
   ['btnOkNext', 'btnSkip', 'reviewLeft'].forEach(id => $(id).classList.toggle('hidden', !review));
   $('refUrl').value = item.addUrl; $('refMsg').textContent = ''; $('refCands').innerHTML = '';
-  const fl = $('dFlags'); fl.innerHTML = '';
-  if (review) itemFlags(item).forEach(t => { const e = document.createElement('span'); e.className = 'flag'; e.textContent = '⚠ ' + t; fl.appendChild(e); });
   const note = $('dNote'); note.textContent = item.note; note.classList.toggle('hidden', !item.note);
 
   $('dNoText').classList.toggle('hidden', item.hasGenerated);
@@ -1469,7 +1503,7 @@ function openDetail(item, keepPhotos) {
   $('fCategory').value = item.category; growText($('fCategory'));
   $('fCatId').value = item.catId || '';
   $('catCands').innerHTML = '';
-  fillListing(item);
+  STATE.catByHand = false; fillListing(item);
   fillSelect($('fShipDays'), STATE.shipDaysOptions, item.shipDays, '（未選択）');
   $('btnSaveListing').classList.add('hidden');
 
@@ -1483,6 +1517,8 @@ function openDetail(item, keepPhotos) {
   $('dSpec').textContent = item.spec;
 
   if (!keepPhotos) loadPhotos(item.no);
+  // カテゴリはあるのに番号が決まっていなければ、裏で決める（1回だけ試す）
+  if ((item.status === '生成済' || item.status === '出品OK') && item.category && !item.catId && !CAT.tried[item.no]) { CAT.tried[item.no] = true; catJob('apiFillCategoryId', item.no); }
 }
 
 function renderTrade(item) {
@@ -1708,7 +1744,7 @@ function catIdFromOthers(it) {
   const o = STATE.items.find(x => x.catId && x.category === it.category);
   return o ? o.catId : '';
 }
-// カテゴリの欄（AIの案や自分で書いた言葉）に近いヤフオクのカテゴリを5つ出し、押したら ID と名前を入れる
+// カテゴリの欄（AIの案や自分で書いた言葉）に近いヤフオクのカテゴリを5つ出し、押したらそれに決める（番号は裏で持つ）
 async function findCatId() {
   const box = $('catCands'); box.innerHTML = '<span class="hint">カテゴリ一覧を読んでいます...</span>';
   try {
@@ -1718,8 +1754,8 @@ async function findCatId() {
     if (!m.length) { box.innerHTML = '<span class="hint">近いカテゴリが見つかりません。「カテゴリ」の欄に言葉を書いて、もう一度押してください</span>'; return; }
     m.forEach(c => {
       const b = document.createElement('button'); b.className = 'btn sm'; b.style.cssText = 'display:block;width:100%;text-align:left;margin-top:6px;white-space:normal';
-      b.textContent = `${c.path}（${c.id}）`;
-      b.onclick = () => { $('fCatId').value = c.id; $('fCategory').value = c.path; growText($('fCategory')); box.innerHTML = ''; listingDirty(); toast('選びました'); };
+      b.textContent = c.path;
+      b.onclick = () => { $('fCatId').value = c.id; $('fCategory').value = c.path; STATE.catByHand = true; growText($('fCategory')); box.innerHTML = ''; listingDirty(); toast('選びました'); };
       box.appendChild(b);
     });
   } catch (e) { box.innerHTML = ''; showMsg(errText(e)); }
@@ -1749,12 +1785,12 @@ async function makeAuctownZip() {
   const s = await API.getSettings();
   const ok = [], ng = [];
   try {
-    busy('写真の順番を確かめています...'); await orderSaved();
+    busy('写真の順番を確かめています...'); await orderSaved(); await CAT.running;
     for (let i = 0; i < list.length; i++) {
       busy(`ZIP を作っています（${i + 1}/${list.length}）${list[i].no}...`);
       const it = await call('apiGetItem', list[i].no);
       if (!it.catId) it.catId = catIdFromOthers(it);
-      if (!it.catId) { const c = await API.autoCategory(it.category, it.name); if (c) it.catId = c.id; }
+      if (!it.catId) { const c = await API.resolveCategory(it.category, it.name); if (c) it.catId = c.id; }
       const probs = API.auctownProblems(it, s);
       if (probs.length) { ng.push(`${it.no}：${probs.join('・')}`); continue; }
       if (!SHARE[it.no]) SHARE[it.no] = await call('apiGetPhotoFiles', it.no);
@@ -1814,11 +1850,14 @@ async function suggestPrice() {
 }
 
 /** 手直し（文・出品の項目）のうち、変えたものだけ保存する */
-async function saveEdits() {
-  const no = STATE.current.no;
+async function saveEdits(later) {
+  const no = STATE.current.no, cur = STATE.current;
+  const recat = STATE.dirty && !STATE.catByHand && catText($('dTitle').value, $('dDesc').value) !== catText(cur.title, cur.desc);
   if ($('fAuction').checked && !(Number($('fStart').value) > 0)) throw new Error('オークション形式にするときは、開始価格を入れてください（即決だけで売るなら、チェックを外してください）');
   if (STATE.dirty) { await call('apiSaveFinal', no, $('dTitle').value.trim(), $('dDesc').value); STATE.dirty = false; }
   if (STATE.listingDirty) { await call('apiUpdateListing', no, listingForm()); STATE.listingDirty = false; }
+  // 文が変わったら、カテゴリも合わせる。「次へ」のときは裏で行い、待たせない
+  if (recat) { const job = catJob('apiRefreshCategory', no); if (!later) { busy('カテゴリを合わせています...'); await job; } }
 }
 function saveAll() {
   const no = STATE.current.no;
@@ -1838,16 +1877,28 @@ function fillListing(item) {
   };
   nums('fQty', 1, 9, '個', o['個数'] || 1); nums('fEnd', 0, 23, '時', o['終了時間'] || 22); nums('fAuto', 0, 3, '回', o['自動再出品'] || 0);
   $('fNego').value = o['値下げ交渉'] === 'はい' ? 'はい' : 'いいえ'; $('fShipPay').value = o['送料負担'] || '出品者';
-  $('fFrom').textContent = STATE.shipFrom || '（未設定）';
+  $('fFrom').textContent = STATE.shipFrom.replace(/^(.{2,3})[都府県]/, '$1') || '（未設定）';
   SHIP_ON = SHIP_WAYS.filter(k => o[k] === 'はい'); drawShip();
 }
-function drawShip() {
-  const box = $('fShip'); box.innerHTML = '';
+/** 発送方法：ふだんは文字だけ。「変える」→ チェック →「決定」まで何も変わらない（押し間違い防止） */
+function drawShip() { $('shipNow').textContent = SHIP_ON.join('・') || '（未選択）'; editShip(false); }
+function editShip(open) {
+  const box = $('fShip'); box.classList.toggle('hidden', !open); $('shipEdit').classList.toggle('hidden', open); box.innerHTML = '';
+  if (!open) return;
   SHIP_WAYS.forEach(k => {
-    const b = document.createElement('button'); b.className = 'chip' + (SHIP_ON.includes(k) ? ' on' : ''); b.textContent = k;
-    b.onclick = () => { SHIP_ON = SHIP_ON.includes(k) ? SHIP_ON.filter(x => x !== k) : SHIP_ON.concat(k); drawShip(); listingDirty(); };
-    box.appendChild(b);
+    const l = document.createElement('label'), c = document.createElement('input'); c.type = 'checkbox'; c.value = k; c.checked = SHIP_ON.includes(k);
+    l.append(c, k.replace(/^ネコ宅急便/, '宅急便')); box.appendChild(l);
   });
+  const row = document.createElement('div'); row.className = 'row'; row.style.marginTop = '6px';
+  const ok = document.createElement('button'); ok.className = 'btn sm main'; ok.textContent = 'この内容に決定';
+  ok.onclick = () => {
+    const next = SHIP_WAYS.filter(k => Array.from(box.querySelectorAll('input:checked')).some(c => c.value === k));
+    if (!next.length) { toast('1つは選んでください'); return; }
+    if (next.join() !== SHIP_ON.join()) { SHIP_ON = next; listingDirty(); }
+    drawShip();
+  };
+  const no = document.createElement('button'); no.className = 'btn sm'; no.textContent = 'やめる'; no.onclick = () => drawShip();
+  row.append(ok, no); box.appendChild(row);
 }
 function setAuction(on, byHand) {
   $('startBox').classList.toggle('hidden', !on); $('negoBox').classList.toggle('hidden', on); // 値下げ交渉は即決のみのときだけ使える
@@ -1867,7 +1918,7 @@ function listingForm() {
   const auc = $('fAuction').checked, opts = { '個数': $('fQty').value, '終了時間': $('fEnd').value, '値下げ交渉': auc ? 'いいえ' : $('fNego').value, '自動再出品': $('fAuto').value, '送料負担': $('fShipPay').value };
   SHIP_WAYS.forEach(k => { opts[k] = SHIP_ON.includes(k) ? 'はい' : 'いいえ'; });
   return { yahooCondition: $('fYCond').value, category: $('fCategory').value.replace(/\s*\n\s*/g, ' ').trim(), startPrice: auc ? $('fStart').value : '',
-    buyPrice: $('fBuy').value, duration: $('fDuration').value, shipDays: $('fShipDays').value, catId: $('fCatId').value.trim(),
+    buyPrice: $('fBuy').value, duration: $('fDuration').value, shipDays: $('fShipDays').value, catId: $('fCatId').value.trim(), catByHand: !!STATE.catByHand,
     returnable: $('fReturn').value === '1', opts: opts };
 }
 // ---------- すぐ出品（AppTool で今すぐ1件） ----------
