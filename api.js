@@ -1189,6 +1189,9 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: known(productName
     const row = await findRowByNo(no);
     const r = await readRow(row);
     const result = await refineCore(finalTitle(r), finalDesc(r), titleInst, descInst);
+    // 指示のないほうは、AI が書きかえていても元のままにする
+    if (!titleInst) result.title = finalTitle(r);
+    if (!descInst) result.description = finalDesc(r);
     await setCells(row, Object.assign({
       [COL.INST_TITLE]: titleInst || '', [COL.INST_DESC]: descInst || '',
       [COL.REF_TITLE]: result.title, [COL.REF_DESC]: result.description, [COL.UPDATED]: nowText()

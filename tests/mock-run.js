@@ -231,8 +231,10 @@ const ok = (label) => console.log('OK  ' + label);
   assert.strictEqual(list[1].startPrice, '1500');
   ok('一覧（新しい順）');
 
+  const descBefore = (await API.apiGetItem('G0002')).desc;
   let it = await API.apiRefine('G0002', '美品に', '');
-  assert.strictEqual(it.title, '【美品】テック★モニター★PM-15'); assert.strictEqual(it.desc, '直した説明');
+  assert.strictEqual(it.title, '【美品】テック★モニター★PM-15'); assert.strictEqual(it.desc, descBefore, 'タイトルだけの指示なら説明文は変えない');
+  { const t = it.title; it = await API.apiRefine('G0002', '', '短く'); assert.deepStrictEqual([it.title, it.desc], [t, '直した説明'], '説明文だけの指示'); }
   it = await API.apiSaveFinal('G0002', '手直しタイトル', '手直し説明');
   assert.strictEqual(it.title, '手直しタイトル');
   ok('AIで直す・手直しの保存');

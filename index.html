@@ -461,6 +461,8 @@ try{if(location.hostname==='nonohp.github.io'){
         </div>
         <textarea id="dTitle" class="grow" rows="2" oninput="onEdit()"></textarea>
         <div class="row" style="justify-content:flex-end;margin-top:4px"><button class="btn sm hidden" id="btnFit" onclick="fitTitleNow()">AIで文字数に収める</button><div class="count" id="dCount"></div></div>
+        <label class="lb">AIでタイトルを直す</label>
+        <div class="copyline"><input type="text" id="instTitle" placeholder="例：「純正品」と入れて" onkeydown="if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.isComposing) refine('title')"><button class="btn sm main" onclick="refine('title')">直す</button></div>
       </div>
       <div class="card">
         <div class="row" style="justify-content:space-between">
@@ -469,18 +471,10 @@ try{if(location.hostname==='nonohp.github.io'){
         </div>
         <textarea id="dDesc" class="grow" rows="6" oninput="growText(this); onEdit()"></textarea>
         <button class="btn ok wide hidden" id="btnSave" onclick="saveAll()" style="margin-top:8px">変更を保存</button>
+        <label class="lb">AIで商品説明を直す</label>
+        <div class="copyline"><textarea id="instDesc" class="grow" rows="1" placeholder="例：本体は中古と書いて" oninput="growText(this)"></textarea><button class="btn sm main" onclick="refine('desc')">直す</button></div>
+        <button class="btn wide" style="margin-top:12px" onclick="generate(true)">タイトルも説明も最初から作り直す</button>
       </div>
-    </div>
-    </div>
-    <div class="o4">
-    <div id="dAiArea" class="card">
-      <h2>AIで直す（指示を書いて押す）</h2>
-      <label class="lb">タイトルへの指示</label>
-      <input type="text" id="instTitle" placeholder="例：「純正品」と入れて">
-      <label class="lb">説明文への指示</label>
-      <textarea id="instDesc" rows="2" placeholder="例：本体は中古と書いて"></textarea>
-      <button class="btn wide" style="margin-top:8px" onclick="refine()">この指示で直す</button>
-      <button class="btn wide" style="margin-top:8px" onclick="generate(true)">最初から作り直す</button>
     </div>
     </div>
     <div class="o5" id="refSlot">
@@ -1508,11 +1502,10 @@ function openDetail(item, keepPhotos) {
 
   $('dNoText').classList.toggle('hidden', item.hasGenerated);
   $('dTextArea').classList.toggle('hidden', !item.hasGenerated);
-  $('dAiArea').classList.toggle('hidden', !item.hasGenerated);
   $('dTitle').value = item.title;
   $('dDesc').value = item.desc; growText($('dDesc'));
   $('btnSave').classList.add('hidden');
-  $('instTitle').value = ''; $('instDesc').value = '';
+  $('instTitle').value = ''; $('instDesc').value = ''; growText($('instDesc'));
   updateCount();
 
   // 出品の項目
@@ -2001,12 +1994,17 @@ function generate(confirmFirst) {
   const no = STATE.current.no;
   withItem('出品文を作っています（30秒〜1分）...', async () => { await keepListing(); return call('apiGenerate', no); }, '作成しました');
 }
-function refine() {
-  const ti = $('instTitle').value.trim(), di = $('instDesc').value.trim();
-  if (!ti && !di) { showMsg('直す指示を入れてください。'); return; }
-  if (STATE.dirty && !confirm('保存していない手直しがあります。手直しは消えますがよろしいですか？')) return;
-  const no = STATE.current.no;
-  withItem('AIが直しています...', async () => { await keepListing(); return call('apiRefine', no, ti, di); }, '直しました');
+/** AI で直す（which：'title' か 'desc'。押したほうだけ変わる）。手直しの途中なら、保存してから直す */
+async function refine(which) {
+  const mine = which === 'title' ? 'instTitle' : 'instDesc', other = which === 'title' ? 'instDesc' : 'instTitle';
+  const inst = $(mine).value.trim(), keep = $(other).value, no = STATE.current.no;
+  if (!inst) { toast('どう直すかを書いてください'); $(mine).focus(); return; }
+  await withItem('AIが直しています...', async () => {
+    if (STATE.dirty) { await call('apiSaveFinal', no, $('dTitle').value.trim(), $('dDesc').value); STATE.dirty = false; }
+    await keepListing();
+    return call('apiRefine', no, which === 'title' ? inst : '', which === 'desc' ? inst : '');
+  }, which === 'title' ? 'タイトルを直しました' : '商品説明を直しました');
+  if (STATE.current && STATE.current.no === no) { $(other).value = keep; growText($('instDesc')); } // もう片方に書きかけた指示は残す
 }
 function markListed(flag) {
   if (!guardUnsaved()) return;
