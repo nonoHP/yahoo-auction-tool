@@ -1603,7 +1603,23 @@ JSONのみで出力: {"startPrice": 数字か空欄, "buyPrice": 数字, "reason
     '傷・汚れあり': ['傷や汚れあり', ''], '全体的に状態が悪い': ['全体的に状態が悪い', ''],
     '動作未確認': ['やや傷や汚れあり', '動作未確認'], 'ジャンク（部品取り）': ['全体的に状態が悪い', 'ジャンク品（部品取り）']
   };
-  function csvSafe(v) { return String(v === undefined || v === null ? '' : v).replace(/\r?\n/g, '<br>').replace(/,/g, '、').replace(/"/g, '”').replace(/'/g, '’').trim(); }
+  // Shift_JIS にない文字は「?」に化けるので、同じ見た目・意味の文字に直す（12/30：「8畳〜」が「8畳?」になった）
+  const SJIS_ALT = { '\u301c': '～', '\u2212': '－', '\u2014': '―', '\u2013': '-', '\u2011': '-', '\u2016': '∥', '\u2022': '・', '\u00b7': '・', '\u00a5': '￥', '\u00a2': '￠', '\u00a3': '￡', '\u00ac': '￢',
+    '\u2713': '○', '\u2714': '○', '\u2b55': '○', '\u2661': '♥', '\u2764': '♥', '\u00b2': '2', '\u00b3': '3', '\u00bd': '1/2', '\u00ab': '《', '\u00bb': '》', '\u2122': '', '\u00ae': '', '\u00a9': '', '\u00a0': ' ', '\u200b': '', '\ufe0f': '' };
+  function sjisSafe(v) { return String(v).replace(/[^\x00-\x7f]/g, c => SJIS_ALT[c] === undefined ? c : SJIS_ALT[c]); }
+  /** CSV を Shift_JIS のバイト列にする。それでも表せない文字（絵文字など）は「?」にせず、似た英数字にするか取り除く */
+  function toSjis(text, enc) {
+    const conv = t => enc.convert(enc.stringToCode(t), { to: 'SJIS', from: 'UNICODE' });
+    const bad = c => conv(c).indexOf(0x3f) >= 0, memo = {};
+    const fix = c => {
+      if (memo[c] !== undefined) return memo[c];
+      if (!bad(c)) return (memo[c] = c);
+      const t = c.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+      return (memo[c] = /^[\w .()\/+-]+$/.test(t) ? t : '');
+    };
+    return new Uint8Array(conv(sjisSafe(text).replace(/[^\x00-\x7f]/gu, fix)));
+  }
+  function csvSafe(v) { return sjisSafe(v === undefined || v === null ? '' : v).replace(/\r?\n/g, '<br>').replace(/,/g, '、').replace(/"/g, '”').replace(/'/g, '’').trim(); }
   /** 1件ぶんの問題（空なら作れる） */
   function auctownProblems(it, s) {
     const p = [];
@@ -1802,7 +1818,7 @@ JSONのみで出力: {"category": "大分類 > … > 一番下"}` }], true);
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, loginLeft: loginLeft, setupSheets: setupSheets, onLoginNeeded: null,
     apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiListInbox, apiClaimInbox, apiInboxFiles, apiInboxError, apiInboxRetry, apiDeleteInbox, apiReserveNo, apiReleaseNo, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal, apiSetAddUrl,
     apiMarkListed, apiApprove, apiMarkOldListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiFindListPrice, apiGetPhotos, apiPrefetchPhotos, apiSavePhotoOrder, apiFitTitle, apiAddPhotos, apiGetRefPhotos, apiAddRefPhotos, apiDeleteRefPhoto, apiUseRefAsListing, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
-    getSettings, auctownProblems, buildAuctownCsv, loadCategories, matchCategory, resolveCategory, parseMarket, apiRefreshCategory, apiFillCategoryId,
+    getSettings, auctownProblems, buildAuctownCsv, toSjis, loadCategories, matchCategory, resolveCategory, parseMarket, apiRefreshCategory, apiFillCategoryId,
     _test: { cutTitle, colL, toNum, yen, folderName, parseJsonLoose, addHistoryText, isTrue }
   };
   window.API = API;

@@ -433,6 +433,12 @@ const ok = (label) => console.log('OK  ' + label);
     assert(API.auctownProblems({ ...x, startPrice: '', buyPrice: '' }, s).includes('価格がない')); }
   ok('即決のみ（標準）・オークション形式・出品の項目がCSVに入る');
 
+  // Shift_JIS にない文字が「?」に化けない（偽の変換：〜・é・絵文字・— を表せないことにする）
+  { const enc = { stringToCode: t => [...t], convert: a => a.flatMap(c => /[〜—é\u{1f600}]/u.test(c) ? [0x3f] : [...Buffer.from(c)]) };
+    assert.strictEqual(Buffer.from(API.toSjis('30W〜36W—é😀①★何?', enc)).toString(), '30W～36W―e①★何?');
+    const csv = API.buildAuctownCsv([{ title: '〜8畳', desc: '•20m²', catId: '1', buyPrice: '1', photos: [] }], await API.getSettings()); assert(csv.includes('～8畳') && csv.includes('・20m2')); }
+  ok('CSV で使えない文字は、似た文字に直す（? に化けない）');
+
   // 出品前は、オークション形式の印がなければ即決のみ（前に入った開始価格は使わない）。出品済みにするとき台帳もそろえる
   { const sh = sheets['2026'], i = sh.findIndex(x => x && x[1] === 'G0002'), keep = sh[i].slice(), row = sh[i];
     row[20] = '生成済'; row[28] = '1280'; row[29] = '2480'; row[39] = '';

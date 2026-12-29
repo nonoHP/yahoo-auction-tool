@@ -1890,7 +1890,7 @@ async function makeAuctownZip() {
       busy(`ZIP をまとめています（${g + 1}/${groups.length}）...`);
       const zip = new JSZip();
       const csv = API.buildAuctownCsv(groups[g], s);
-      zip.file('auctown.csv', new Uint8Array(Encoding.convert(Encoding.stringToCode(csv), { to: 'SJIS', from: 'UNICODE' })));
+      zip.file('auctown.csv', API.toSjis(csv, Encoding));
       groups[g].forEach(it => it.files.forEach((f, k) => zip.file(it.photos[k], f)));
       const blob = await zip.generateAsync({ type: 'blob' });
       const url = URL.createObjectURL(blob);
