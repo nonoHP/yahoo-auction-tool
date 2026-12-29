@@ -85,9 +85,10 @@ try{if(location.hostname==='nonohp.github.io'){
   .overlay { position:fixed; inset:0; background:rgba(255,255,255,.85); display:none; align-items:center; justify-content:center; flex-direction:column; z-index:50; font-size:15px; text-align:center; padding:20px; }
   .overlay.show { display:flex; }
   /* カメラ撮影モード */
+  html { -webkit-text-size-adjust:100%; text-size-adjust:100%; } /* 横向きで iPhone が文字を拡大するのを止める */
   .cam { position:fixed; inset:0; z-index:60; background:#000; color:#fff; display:flex; flex-direction:column; }
   .cam video { flex:1; min-height:0; width:100%; object-fit:contain; background:#000; }
-  .camWarn { position:absolute; top:52px; left:10px; right:10px; z-index:2; background:#c62828; color:#fff; border-radius:12px; padding:10px 12px; font-size:14px; font-weight:600; }
+  .camWarn { position:absolute; top:52px; left:10px; right:10px; background:#c62828; color:#fff; border-radius:12px; padding:10px 12px; font-size:14px; font-weight:600; }
   .camWarn.soon { background:#ef6c00; }
   .camWarn button { margin-top:6px; width:100%; background:#fff; color:#c62828; border:none; border-radius:8px; padding:8px; font-weight:700; font-size:14px; }
   .camWarn.soon button { color:#ef6c00; }
@@ -110,13 +111,16 @@ try{if(location.hostname==='nonohp.github.io'){
   .camBtns .btn.main { background:var(--main); }
   .shutter { width:72px; height:72px; border-radius:50%; border:5px solid #fff; background:#fff; box-shadow:inset 0 0 0 3px #000; cursor:pointer; padding:0; }
   .shutter:active { transform:scale(.94); }
-  /* スマホを横にしたときは、操作を右に寄せて映像を高さいっぱいに */
-  @media (orientation:landscape) and (max-height:500px) {
+  /* スマホを横にしたときは、操作を右に寄せて映像を高さいっぱいに（min-width は、縦のままキーボードが出て横長と判定されるのを防ぐ） */
+  @media (orientation:landscape) and (max-height:500px) and (min-width:560px) {
+    .camWarn { right:calc(230px + env(safe-area-inset-right)); left:calc(10px + env(safe-area-inset-left)); } /* 操作の欄にかぶせない */
+    .camTop { padding-left:calc(12px + env(safe-area-inset-left)); padding-right:calc(12px + env(safe-area-inset-right)); }
     .cam { flex-direction:row; }
     .cam video { width:auto; min-width:0; height:100%; }
     .camPanel { width:190px; flex:none; display:flex; flex-direction:column; justify-content:flex-end; padding-top:56px; padding-right:calc(10px + env(safe-area-inset-right)); box-sizing:content-box; }
-    .camBtns { grid-template-columns:1fr 1fr; justify-items:center; }
-    .camBtns .shutter { grid-column:1 / -1; grid-row:1; }
+    .camBtns { grid-template-columns:auto 1fr; gap:8px; }
+    .camBtns .btn { white-space:nowrap; }
+    .camBtns .shutter { grid-column:1 / -1; grid-row:1; justify-self:center; }
     .camSheet { left:auto; right:100%; bottom:0; width:min(420px, 60vw); max-height:100vh; border-radius:14px 0 0 0; }
   }
   .camFlash { position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none; transition:opacity .15s; }
@@ -796,6 +800,19 @@ async function camStart() {
     showMsg('カメラを使えませんでした：' + (e.name === 'NotAllowedError' ? 'カメラの使用が許可されていません。ブラウザの設定でこのページのカメラを許可してください' : (e.message || e.name)));
   }
 }
+// 向きを変えたあと、映像が止まった・縦横が画面と合わないときは、カメラをつなぎ直す（合っていれば何もしない）
+let camTurnTimer = null;
+matchMedia('(orientation: landscape)').addEventListener('change', () => {
+  clearTimeout(camTurnTimer);
+  camTurnTimer = setTimeout(() => {
+    if ($('cam').classList.contains('hidden') || document.hidden || !CAM.stream) return;
+    if (document.activeElement === $('camMemo')) return; // キーボードが出ただけ
+    const v = $('camVideo'), t = CAM.stream.getVideoTracks()[0];
+    const wide = innerWidth > innerHeight;
+    if (!t || t.readyState !== 'live' || t.muted || !v.videoWidth || (v.videoWidth > v.videoHeight) !== wide) camStart();
+    else if (v.paused) v.play().catch(() => {});
+  }, 700);
+});
 function camStopStream() {
   if (CAM.stream) CAM.stream.getTracks().forEach(t => t.stop());
   CAM.stream = null;
