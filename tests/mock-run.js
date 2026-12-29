@@ -424,7 +424,8 @@ const ok = (label) => console.log('OK  ' + label);
     assert.deepStrictEqual(API.auctownProblems({ ...x, desc: 'x' }, s), []);
     assert.deepStrictEqual(['ゆうパケット', 'ゆうパック', 'ネコポス'].map(k => cell({ ...x, opts: { '発送方法': 'ゆうパック' } }, k)), ['いいえ', 'はい', 'いいえ'], '発送方法は1つだけ');
     assert.strictEqual((await API.apiInit()).optDefaults['発送方法'], 'ゆうパケットポスト');
-    assert(API.auctownProblems({ ...x, desc: 'x', opts: { '発送方法': 'ゆうパケットポスト' } }, s).some(m => m.includes('ZIP では選べない')));
+    { const post = { ...x, desc: 'x', opts: { '発送方法': 'ゆうパケットポスト' } }; assert.deepStrictEqual(API.auctownProblems(post, s), []);
+      assert.deepStrictEqual(['ゆうパケット', 'ゆうパック', 'ゆうパケットポストmini'].map(k => cell(post, k)), ['はい', 'いいえ', 'いいえ'], 'ゆうパケットポストは「ゆうパケット」の列で出す'); }
     x = await API.apiUpdateListing(no, { ...base, startPrice: '1000', buyPrice: '5000' });
     assert.deepStrictEqual([cell(x, '開始価格'), cell(x, '値下げ交渉'), x.opts['個数']], ['1000', 'いいえ', '2'], 'オークション形式では値下げ交渉を使えない');
     assert(API.auctownProblems({ ...x, startPrice: '', buyPrice: '' }, s).includes('価格がない')); }

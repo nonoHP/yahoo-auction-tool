@@ -1542,7 +1542,6 @@ JSONのみで出力: {"startPrice": 数字か空欄, "buyPrice": 数字, "reason
     if (!String(it.desc || '').trim()) p.push('説明文がない');
     if (!/^\d+$/.test(String(it.catId || ''))) p.push('カテゴリが決まっていない');
     if (!(Number(toNum(it.startPrice)) > 0) && !(Number(toNum(it.buyPrice)) > 0)) p.push('価格がない');
-    if (((it.opts || {})['発送方法'] || optDefaults(s)['発送方法']) === 'ゆうパケットポスト') p.push('ゆうパケットポストは ZIP では選べない（「すぐ出品」で出すか、ほかの発送方法に変える）');
     if (!s.shipFromPref) p.push('「設定」シートの「発送元の都道府県」が空');
     return p;
   }
@@ -1562,8 +1561,9 @@ JSONのみで出力: {"startPrice": 数字か空欄, "buyPrice": 数字, "reason
   // 商品ごとに変えられる出品の項目（CSV の列名）。変えたものだけ「出品の設定」列に残し、ほかは共通の設定に従う
   // 販売形式＝オークション（印がなければ即決のみ）、カテゴリ固定＝自分で選んだ（文を直しても変えない）は、このツールだけの印で CSV には出ない
   const OPT_KEYS = ['販売形式', 'カテゴリ固定', '個数', '終了時間', '値下げ交渉', '自動再出品', '送料負担', '発送方法'];
-  // 発送方法は1つだけ選ぶ。CSV では、この列のうち選んだものだけ「はい」にする（ゆうパケットポストは、ひな形に列がない）
-  // 「ゆうパケット」は使わないので選べない（CSV の列だけは「いいえ」で残す）
+  // 発送方法は1つだけ選ぶ。CSV では、この列のうち選んだものだけ「はい」にする
+  // ゆうパケットポストは「ゆうパケット」の列で出す（オークタウンの登録画面の項目名が「ゆうパケット・ゆうパケットポスト」。ヤフオクも、出品時はゆうパケットを選び、発送のときに郵便ポストを選ぶ。12/29 確認）
+  // 画面で選べるのは「ゆうパケットポスト」だけにし、「ゆうパケット」は出さない
   const SHIP_DEFAULT = 'ゆうパケットポスト';
   const SHIP_COLS = ['ゆうパケットポストmini', 'ゆうパケット', 'ゆうパケットプラス', 'ゆうパック', 'ネコポス', 'ネコ宅急便コンパクト', 'ネコ宅急便'];
   function parseOpts(text) {
@@ -1604,7 +1604,7 @@ JSONのみで出力: {"startPrice": 数字か空欄, "buyPrice": 数字, "reason
       const m = String(it.shipDays || s.defaultShipDays || '').match(/(\d+)\D+(\d+)/);
       // 即決のみ＝開始価格と即決価格を同じ金額にする（オークタウンのCSVガイド。値下げ交渉はこのときだけ使える）
       const start = toNum(it.startPrice) || toNum(it.buyPrice), buy = toNum(it.buyPrice), one = Number(start) === Number(buy);
-      const way = (it.opts || {})['発送方法'] || optDefaults(s)['発送方法'];
+      const chosen = (it.opts || {})['発送方法'] || optDefaults(s)['発送方法'], way = chosen === 'ゆうパケットポスト' ? 'ゆうパケット' : chosen;
       SHIP_COLS.forEach(k => { fixed[k] = 'いいえ'; });
       const v = Object.assign({}, fixed, it.opts || {}, one ? {} : { '値下げ交渉': 'いいえ' }, {
         [way]: 'はい',

@@ -1454,7 +1454,6 @@ function itemFlags(it) {
   if (!it.model || it.model === '不明') f.push('型式が不明');
   if (!it.startPrice && !it.buyPrice) f.push('価格が空');
   if (!it.yahooCondition) f.push('商品の状態が未選択');
-  if (Object.assign({}, STATE.optDefaults, it.opts)['発送方法'] === 'ゆうパケットポスト') f.push('発送方法がゆうパケットポスト：まとめて出品（ZIP）には入りません');
   if (!it.catId) f.push('カテゴリが決まっていません');
   return f;
 }
@@ -1464,7 +1463,7 @@ function drawSum(item) {
   $('dSum').textContent = [isAuction(item) ? priceText(item) : priceText(item) + '（即決のみ）', item.yahooCondition || '状態 未選択', item.returnable ? '返品可' : '返品不可', item.category].filter(Boolean).join('　／　');
   const review = item.status === '生成済';
   const fl = $('dFlags'); fl.innerHTML = '';
-  if (review) itemFlags(item).forEach(t => { const e = document.createElement('span'); e.className = 'flag' + (/ZIP/.test(t) ? '' : ' bad'); e.textContent = '⚠ ' + t; fl.appendChild(e); });
+  if (review) itemFlags(item).forEach(t => { const e = document.createElement('span'); e.className = 'flag bad'; e.textContent = '⚠ ' + t; fl.appendChild(e); });
 }
 // カテゴリの自動合わせ：裏で1件ずつ。ZIP を作る前に終わるのを待つ
 const CAT = { running: Promise.resolve(), n: 0, tried: {} };
@@ -1655,7 +1654,7 @@ function setDeal(d) {
 // https://auctions.yahoo.co.jp/guide/deliver/
 const SHIP = [
   { co: '日本郵便（小さい順）', key: 'ゆうパケットポストmini', yen: [160, 180], note: '専用封筒 21×17cm・厚さ約3cm・2kgまで。封筒20円〜。ポスト投函' },
-  { co: '', key: 'ゆうパケットポスト', yen: [210, 230], note: '専用箱（65円）か発送用シール（10枚75円）・厚さ約3cm・2kgまで。ポスト投函。ZIP では選べない（すぐ出品のみ）' },
+  { co: '', key: 'ゆうパケットポスト', yen: [210, 230], note: '専用箱（65円）か発送用シール（10枚75円）・厚さ約3cm・2kgまで。ポスト投函。ヤフオクの出品画面では「ゆうパケット」を選ぶ' },
   { co: '', key: 'ゆうパケットプラス', yen: [410, 440], note: '専用箱 24×17×7cm・2kgまで。箱65円' },
   { co: '', key: 'ゆうパック', size: { 60: [750, 750], 80: [850, 850], 100: [1050, 1050], 120: [1200, 1230], 140: [1400, 1480], 160: [1700, 1700], 170: [1900, 2030] }, note: '25kgまで' },
   { co: 'ヤマト運輸（小さい順）', key: 'ネコポス', yen: [210, 230], note: '3辺合計60cm・長辺34cm・厚さ3cm・1kgまで' },
@@ -1681,7 +1680,7 @@ function listingText(f) {
       : ['【販売形式】', '即決のみ（定額）', '【即決価格】', f.buyPrice || f.startPrice || '（未入力）']),
     '【個数】', opt('個数'), '【返品】', f.returnable ? '返品可' : '返品不可',
     ...(isAuction(f) ? [] : ['【値下げ交渉】', opt('値下げ交渉') === 'はい' ? '受け付ける' : '受け付けない']),
-    '【送料】', opt('送料負担') + 'の負担', '【発送方法】', shipName(opt('発送方法')),
+    '【送料】', opt('送料負担') + 'の負担', '【発送方法】', shipName(opt('発送方法')) + (opt('発送方法') === 'ゆうパケットポスト' ? '（出品画面では「ゆうパケット」を選ぶ）' : ''),
     '【発送元】', STATE.shipFrom, '【発送までの日数】', f.shipDays || '',
     '【出品期間】', (f.duration || '') + '日', '【終了する時刻】', opt('終了時間') + '時', '【自動再出品】', opt('自動再出品') + '回',
     '', '【説明文】', f.desc || ''
