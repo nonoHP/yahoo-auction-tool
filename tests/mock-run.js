@@ -431,6 +431,14 @@ const ok = (label) => console.log('OK  ' + label);
     x = await API.apiUpdateListing(no, { ...base, startPrice: '1000', buyPrice: '5000' });
     assert.deepStrictEqual([cell(x, '開始価格'), cell(x, '値下げ交渉'), x.opts['個数']], ['1000', 'いいえ', '2'], 'オークション形式では値下げ交渉を使えない');
     assert(API.auctownProblems({ ...x, startPrice: '', buyPrice: '' }, s).includes('価格がない')); }
+  { const no = 'G0002', s = await API.getSettings(), base = { yahooCondition: '未使用', category: 'カテ', catId: '123', duration: '7', shipDays: '1～2日', startPrice: '', buyPrice: '5000' }, before = (await API.apiGetItem(no)).opts;
+    const row = it => { const [h, v] = API.buildAuctownCsv([{ ...it, desc: 'x', photos: [] }], s).split('\r\n').map(l => l.split(',')); return ['自動値下げ', '自動値下げ価格変更率', '入札者評価制限', '悪い評価の割合での制限', '入札者認証制限'].map(k => h.indexOf(k) < 0 ? '列なし' : v[h.indexOf(k)]); };
+    let x = await API.apiUpdateListing(no, { ...base, opts: { '自動再出品': '3', '自動値下げ': 'はい', '自動値下げ価格変更率': '10', '入札者評価制限': 'はい', '悪い評価の割合での制限': 'はい', '入札者認証制限': 'いいえ' } });
+    assert.deepStrictEqual(row(x), ['はい', '10', 'はい', 'はい', 'いいえ']); assert.strictEqual(x.opts['入札者認証制限'], undefined, '標準と同じものは残さない');
+    assert.deepStrictEqual(row({ ...x, opts: { ...x.opts, '自動再出品': '0' } }).slice(0, 2), ['いいえ', '列なし'], '再出品しないなら値下げもしない');
+    x = await API.apiUpdateListing(no, { ...base, opts: { '自動値下げ': 'いいえ', '自動値下げ価格変更率': '', '入札者評価制限': 'いいえ', '悪い評価の割合での制限': 'いいえ', '自動再出品': before['自動再出品'] || '3' } });
+    assert.deepStrictEqual(row(x), ['いいえ', '列なし', 'いいえ', 'いいえ', 'いいえ']); }
+  ok('自動値下げ・入札制限がCSVに入る');
   ok('即決のみ（標準）・オークション形式・出品の項目がCSVに入る');
 
   // Shift_JIS にない文字が「?」に化けない（偽の変換：〜・é・絵文字・— を表せないことにする）

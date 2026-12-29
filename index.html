@@ -111,7 +111,7 @@ try{if(location.hostname==='nonohp.github.io'){
   #dThumbs .ph.ref img { opacity:.55; }
   #dThumbs .ph .n { position:absolute; left:3px; top:3px; min-width:20px; height:20px; border-radius:10px; background:var(--main); color:#fff; font-size:12px; font-weight:bold; display:flex; align-items:center; justify-content:center; pointer-events:none; }
   #dThumbs .ph.dropL { box-shadow:-4px 0 0 var(--main); } #dThumbs .ph.dropR { box-shadow:4px 0 0 var(--main); }
-  .fmt { display:flex; align-items:center; gap:8px; margin:6px 0 2px; font-size:14px; } .fmt input { width:20px; height:20px; margin:0; }
+  .fmt { display:flex; align-items:center; gap:8px; margin:6px 0 2px; font-size:14px; } .fmt input { width:20px; height:20px; margin:0; flex:none; }
   .shipRow { display:flex; align-items:center; justify-content:space-between; gap:8px; } .shipRow b { font-size:14px; }
   #fShip { border:2px solid var(--main); border-radius:10px; padding:10px 12px; margin-top:6px; } #fShip label { display:flex; align-items:center; gap:10px; padding:7px 0; font-size:14px; } #fShip input { width:20px; height:20px; margin:0; flex:none; }
   #fShip label.on { background:#eaf3ff; border-radius:8px; margin:0 -6px; padding:7px 6px; } #fShip .co { font-size:12px; font-weight:bold; color:var(--sub); margin-top:8px; } #fShip .co:first-child { margin-top:0; }
@@ -463,7 +463,13 @@ try{if(location.hostname==='nonohp.github.io'){
         <div><label class="lb">出品期間（日）</label><input type="number" id="fDuration" min="2" max="7" oninput="listingDirty()"></div>
         <div><label class="lb">終了する時刻</label><select id="fEnd" onchange="listingDirty()"></select></div>
         <div><label class="lb">売れなかったとき自動で再出品</label><select id="fAuto" onchange="listingDirty()"></select></div>
+        <div><label class="lb">再出品のたびに自動で値下げ</label><select id="fDown" onchange="listingDirty()"><option value="">下げない</option><option value="5">5%下げる</option><option value="10">10%下げる</option><option value="15">15%下げる</option><option value="20">20%下げる</option><option value="25">25%下げる</option><option value="30">30%下げる</option></select></div>
       </div>
+      <div id="downInfo" class="hint"></div>
+      <label class="lb">入札できる人を制限する</label>
+      <label class="fmt"><input type="checkbox" id="fLimRate" onchange="listingDirty()">総合評価が −1 以下の人は入札できない</label>
+      <label class="fmt"><input type="checkbox" id="fLimBad" onchange="listingDirty()">悪い評価の割合が多い人は入札できない</label>
+      <label class="fmt"><input type="checkbox" id="fLimAuth" onchange="listingDirty()">本人確認（モバイル確認など）が済んだ人だけ入札できる</label>
       <label class="lb">発送方法</label>
       <div class="shipRow"><b id="shipNow"></b><button class="btn sm" id="shipEdit" onclick="editShip(true)">変える</button></div>
       <div id="fShip" class="hidden"></div>
@@ -1656,7 +1662,7 @@ function updateCount() {
   c.classList.toggle('over', len > STATE.titleMax);
 }
 function onEdit() { STATE.dirty = true; updateCount(); $('btnSave').classList.remove('hidden'); }
-function listingDirty() { STATE.listingDirty = true; drawList(); $('btnSaveListing').classList.remove('hidden'); }
+function listingDirty() { drawDown(); STATE.listingDirty = true; drawList(); $('btnSaveListing').classList.remove('hidden'); }
 
 function copyField(id, label) {
   const ta = $(id);
@@ -1728,6 +1734,8 @@ function listingText(f) {
     '【送料】', opt('送料負担') + 'の負担', '【発送方法】', shipName(opt('発送方法')) + (opt('発送方法') === 'ゆうパケットポスト' ? '（出品画面では「ゆうパケット」を選ぶ）' : ''),
     '【発送元】', STATE.shipFrom, '【発送までの日数】', f.shipDays || '',
     '【出品期間】', (f.duration || '') + '日', '【終了する時刻】', opt('終了時間') + '時', '【自動再出品】', opt('自動再出品') + '回',
+    '【自動値下げ】', opt('自動値下げ') === 'はい' ? `再出品のたびに${opt('自動値下げ価格変更率') || 5}%` : 'しない',
+    '【入札者の制限】', [['入札者評価制限', '総合評価'], ['悪い評価の割合での制限', '悪い評価の割合'], ['入札者認証制限', '認証']].filter(([k]) => opt(k) === 'はい').map(a => a[1]).join('・') || 'なし',
     '', '【説明文】', f.desc || ''
   ].join('\n');
 }
@@ -2106,8 +2114,18 @@ function fillListing(item) {
   };
   nums('fQty', 1, 9, '個', o['個数'] || 1); nums('fEnd', 0, 23, '時', o['終了時間'] || 22); nums('fAuto', 0, 3, '回', o['自動再出品'] || 0);
   $('fNego').value = o['値下げ交渉'] === 'はい' ? 'はい' : 'いいえ'; $('fShipPay').value = o['送料負担'] || '出品者';
+  $('fDown').value = o['自動値下げ'] === 'はい' ? (o['自動値下げ価格変更率'] || '5') : ''; drawDown();
+  LIMITS.forEach(([id, k]) => { $(id).checked = o[k] === 'はい'; });
   $('fFrom').textContent = STATE.shipFrom.replace(/^(.{2,3})[都府県]/, '$1') || '（未設定）';
   SHIP_ON = o['発送方法'] || 'ゆうパケットポスト'; drawShip();
+}
+const LIMITS = [['fLimRate', '入札者評価制限'], ['fLimBad', '悪い評価の割合での制限'], ['fLimAuth', '入札者認証制限']];
+/** 自動値下げの見込み（再出品のたびに、いくらになるか）。再出品しないなら選べない */
+function drawDown() {
+  const n = Number($('fAuto').value) || 0, r = Number($('fDown').value) || 0, auc = $('fAuction').checked, from = Number($(auc ? 'fStart' : 'fBuy').value) || 0;
+  $('fDown').disabled = !n;
+  const l = [from]; for (let i = 0; i < n; i++) l.push(Math.floor(l[i] * (100 - r) / 100));
+  $('downInfo').textContent = !n ? '自動の再出品が0回なので、値下げはされません。' : r && from ? `売れなければ、${auc ? '開始価格' : '即決価格'}が ${l.map(yen).join(' → ')} と下がります（目安）。` : '';
 }
 /** 発送方法（1つだけ）：ふだんは文字だけ。「変える」→ 選ぶ →「決定」まで何も変わらない（押し間違い防止） */
 function drawShip() {
@@ -2136,6 +2154,7 @@ function editShip(open) {
 }
 function setAuction(on, byHand) {
   $('startBox').classList.toggle('hidden', !on); $('negoBox').classList.toggle('hidden', on); // 値下げ交渉は即決のみのときだけ使える
+  drawDown();
   if (!byHand) return;
   if (!on && !$('fBuy').value) $('fBuy').value = $('fStart').value;
   if (on) $('fStart').focus();
@@ -2151,6 +2170,8 @@ function setReturnText(ok) {
 function listingForm() {
   const auc = $('fAuction').checked, opts = { '個数': $('fQty').value, '終了時間': $('fEnd').value, '値下げ交渉': auc ? 'いいえ' : $('fNego').value, '自動再出品': $('fAuto').value, '送料負担': $('fShipPay').value };
   opts['発送方法'] = SHIP_ON;
+  opts['自動値下げ'] = $('fDown').value && Number($('fAuto').value) ? 'はい' : 'いいえ'; opts['自動値下げ価格変更率'] = opts['自動値下げ'] === 'はい' ? $('fDown').value : '';
+  LIMITS.forEach(([id, k]) => { opts[k] = $(id).checked ? 'はい' : 'いいえ'; });
   return { yahooCondition: $('fYCond').value, category: $('fCategory').value.replace(/\s*\n\s*/g, ' ').trim(), startPrice: auc ? $('fStart').value : '',
     buyPrice: $('fBuy').value, duration: $('fDuration').value, shipDays: $('fShipDays').value, catId: $('fCatId').value.trim(), catByHand: !!STATE.catByHand,
     returnable: $('fReturn').value === '1', opts: opts };
