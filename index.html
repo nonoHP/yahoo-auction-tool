@@ -124,6 +124,13 @@ try{if(location.hostname==='nonohp.github.io'){
   .cands img.pick { outline:3px solid var(--main); outline-offset:-1px; }
   .site { display:flex; align-items:center; gap:6px; padding:6px 0; border-bottom:1px solid #eee; font-size:13px; } .site a { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#06c; }
   .cands img.done { opacity:.35; pointer-events:none; }
+  /* 写真を画面いっぱいに見る */
+  .viewer { position:fixed; inset:0; z-index:80; background:rgba(0,0,0,.92); display:flex; align-items:center; justify-content:center; touch-action:pan-y pinch-zoom; }
+  .viewer img { max-width:100%; max-height:100%; width:100%; height:100%; object-fit:contain; padding:52px 8px 12px; }
+  .viewer .cap { position:absolute; top:14px; left:16px; color:#fff; font-size:14px; }
+  .viewer button { position:absolute; border:0; border-radius:999px; background:rgba(60,60,60,.75); color:#fff; cursor:pointer; font-size:22px; width:52px; height:52px; padding:0; }
+  .viewer .x { top:8px; right:12px; width:44px; height:44px; font-size:18px; } .viewer .l { left:12px; top:calc(50% - 26px); } .viewer .r { right:12px; top:calc(50% - 26px); }
+  #dBig { cursor:zoom-in !important; } #dRefThumbs img { cursor:zoom-in; }
   .quick { position:fixed; inset:0; z-index:65; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; padding:16px; }
   .quick > div { background:#fff; border-radius:14px; padding:18px; width:min(440px,100%); max-height:100%; overflow-y:auto; }
   .quick .btn { width:100%; margin-top:10px; text-align:left; padding:14px; } .quick .btn.did::after { content:' ✓'; color:var(--ok); font-weight:bold; }
@@ -398,7 +405,7 @@ try{if(location.hostname==='nonohp.github.io'){
         </div>
       </div>
       <input type="file" id="addPhotos" accept="image/*" multiple class="hidden">
-      <img id="dBig" class="hidden" alt="" onclick="bigStep()">
+      <img id="dBig" class="hidden" alt="" title="押すと大きく表示" onclick="viewPhotos(VIEW.use.concat(VIEW.ref), VIEW.sel)">
       <div class="thumbs" id="dThumbs"></div>
       <div class="phTools hidden" id="phTools">
         <button class="btn" onclick="movePhoto('first')">1枚目にする</button>
@@ -1269,7 +1276,7 @@ function skipNext() {
 }
 document.addEventListener('keydown', ev => {
   if (ev.key !== 'Enter' || !(ev.metaKey || ev.ctrlKey) || ev.repeat || ev.isComposing) return;
-  if (SHOOT || document.querySelector('.quick, .picker') || $('viewDetail').classList.contains('hidden') || $('reviewBar').classList.contains('hidden') || $('overlay').classList.contains('show')) return;
+  if (SHOOT || document.querySelector('.quick, .picker, .viewer') || $('viewDetail').classList.contains('hidden') || $('reviewBar').classList.contains('hidden') || $('overlay').classList.contains('show')) return;
   ev.preventDefault(); okNext();
 });
 
@@ -2080,7 +2087,7 @@ function renderRefPhotos(list) {
   if (list.length > 8) th.innerHTML = '<div class="phHead">AI に見せるのは先頭の8枚です（それより後ろは残しておくだけ）</div>';
   list.forEach(p => {
     const w = document.createElement('div'); w.className = 'ph';
-    if (p.src) { const img = document.createElement('img'); img.src = p.src; img.title = p.name; w.appendChild(img); }
+    if (p.src) { const img = document.createElement('img'); img.src = p.src; img.title = p.name; img.onclick = () => viewPhotos(list, p.id); w.appendChild(img); }
     else { const d = document.createElement('div'); d.className = 'noimg'; d.textContent = p.name; w.appendChild(d); }
     const x = document.createElement('button'); x.textContent = '✕'; x.title = '消す';
     x.onclick = () => deleteRefPhoto(p);
@@ -2219,7 +2226,7 @@ async function addRefFrom(urls) {
 }
 // よそのウィンドウから画像を落とす。写真の並べ替え（VIEW.drag）や、文字の移動には手を出さない
 function refDrag(ev) {
-  if (SHOOT || VIEW.drag || !STATE.current || $('viewDetail').classList.contains('hidden') || document.querySelector('.quick, .picker')) return false;
+  if (SHOOT || VIEW.drag || !STATE.current || $('viewDetail').classList.contains('hidden') || document.querySelector('.quick, .picker, .viewer')) return false;
   const t = Array.from(ev.dataTransfer ? ev.dataTransfer.types : []);
   // 範囲を選んで何枚もまとめて落とすと text/html だけになる。入力欄の上なら、文字の移動として任せる
   return t.includes('Files') || t.includes('text/uri-list') || (t.includes('text/html') && !(ev.target.closest && ev.target.closest('input,textarea')));
@@ -2368,9 +2375,35 @@ async function orderSaved() {
   ORDER.failed = ''; await flushPhotoOrder();
   if (ORDER.failed) throw new Error(ORDER.failed);
 }
-function bigStep() {
-  const l = VIEW.use.concat(VIEW.ref); if (!l.length) return;
-  VIEW.sel = l[(l.findIndex(p => p.id === VIEW.sel) + 1) % l.length].id; drawPhotos();
+/** 写真を画面いっぱいに出す（← → で前後、Esc・✕・まわりの黒いところで閉じる。スマホは横にはらうと前後） */
+function viewPhotos(list, id) {
+  const l = list.filter(p => p.src); let i = l.findIndex(p => p.id === id);
+  if (!l.length) return;
+  if (i < 0) i = 0;
+  const ov = document.createElement('div'), img = document.createElement('img'), cap = document.createElement('div'); ov.className = 'viewer'; cap.className = 'cap';
+  const show = () => { img.src = l[i].src; cap.textContent = `${i + 1} / ${l.length}`; };
+  const step = d => { i = (i + d + l.length) % l.length; show(); };
+  const close = () => {
+    ov.remove(); document.removeEventListener('keydown', key, true);
+    if (VIEW.use.concat(VIEW.ref).includes(l[i])) { VIEW.sel = l[i].id; drawPhotos(); } // 最後に見ていた写真を、元の画面でも選んでおく
+  };
+  const key = ev => {
+    if (ev.key === 'Escape') close(); else if (ev.key === 'ArrowLeft') step(-1); else if (ev.key === 'ArrowRight') step(1); else return;
+    ev.preventDefault(); ev.stopPropagation();
+  };
+  const btn = (cls, text, label, fn) => { const b = document.createElement('button'); b.className = cls; b.textContent = text; b.setAttribute('aria-label', label); b.onclick = ev => { ev.stopPropagation(); fn(); }; return b; };
+  // 写真のまわりの黒いところを押したら閉じる（写真の上なら閉じない）
+  ov.onclick = ev => {
+    const b = img.getBoundingClientRect(), k = Math.min((b.width - 16) / img.naturalWidth, (b.height - 64) / img.naturalHeight) || 0;
+    const cx = b.left + b.width / 2, cy = b.top + 52 + (b.height - 64) / 2;
+    if (Math.abs(ev.clientX - cx) > img.naturalWidth * k / 2 || Math.abs(ev.clientY - cy) > img.naturalHeight * k / 2) close();
+  };
+  let x0 = null;
+  ov.addEventListener('touchstart', ev => { x0 = ev.touches.length === 1 ? ev.touches[0].clientX : null; }, { passive: true });
+  ov.addEventListener('touchend', ev => { if (x0 === null) return; const d = ev.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(d) > 50 && l.length > 1) step(d < 0 ? 1 : -1); });
+  ov.append(img, cap, btn('x', '✕', '閉じる', close));
+  if (l.length > 1) ov.append(btn('l', '‹', '前の写真', () => step(-1)), btn('r', '›', '次の写真', () => step(1)));
+  document.addEventListener('keydown', key, true); document.body.appendChild(ov); show();
 }
 $('addPhotos').addEventListener('change', async (ev) => {
   const files = Array.from(ev.target.files || []);
