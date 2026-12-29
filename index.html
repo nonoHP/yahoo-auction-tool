@@ -91,20 +91,34 @@ try{if(location.hostname==='nonohp.github.io'){
   .camWarn.soon { background:#ef6c00; }
   .camWarn button { margin-top:6px; width:100%; background:#fff; color:#c62828; border:none; border-radius:8px; padding:8px; font-weight:700; font-size:14px; }
   .camWarn.soon button { color:#ef6c00; }
-  .camTop { position:absolute; top:0; left:0; right:0; display:flex; justify-content:space-between; align-items:center; padding:10px 12px; background:linear-gradient(rgba(0,0,0,.6),transparent); font-size:15px; }
-  .camPanel { background:rgba(0,0,0,.85); padding:8px 10px calc(12px + env(safe-area-inset-bottom)); }
+  .camTop { position:absolute; z-index:1; top:0; left:0; right:0; display:flex; justify-content:space-between; align-items:center; padding:10px 12px; background:linear-gradient(rgba(0,0,0,.6),transparent); font-size:15px; }
+  .camPanel { position:relative; background:#000; padding:8px 10px calc(12px + env(safe-area-inset-bottom)); }
   .camPanel .chip { background:transparent; color:#fff; border-color:#888; padding:5px 10px; font-size:13px; }
   .camPanel .chip.on { background:var(--main); border-color:var(--main); }
   .camRet { display:flex; align-items:center; gap:6px; margin-top:6px; font-size:14px; }
   .camRet input { width:20px; height:20px; margin:0; }
-  .camPanel input[type=text] { background:#222; color:#fff; border-color:#555; margin-top:6px; padding:7px 9px; font-size:14px; }
-  .camShots { display:flex; gap:6px; overflow-x:auto; margin:8px 0; min-height:56px; }
-  .camShots img { width:56px; height:56px; object-fit:cover; border-radius:6px; flex:none; border:1px solid #555; }
+  .camPanel input[type=text] { background:#222; color:#fff; border-color:#555; margin-top:6px; padding:7px 9px; font-size:16px; } /* 16px未満だと iPhone が画面を拡大する */
+  /* 状態・メモは映像の上に重ねて出す（映像を縮めない） */
+  .camSheet { position:absolute; left:0; right:0; bottom:100%; max-height:60vh; overflow-y:auto; background:rgba(0,0,0,.88); padding:12px 10px; border-radius:14px 14px 0 0; }
+  .camInfoBtn { display:block; width:100%; background:#222; color:#fff; border:1px solid #555; border-radius:10px; padding:10px 12px; font-size:14px; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
+  .camInfoBtn.none { border-color:#ef6c00; color:#ffb74d; }
+  .camShots { display:flex; gap:6px; overflow-x:auto; margin:8px 0; }
+  .camShots:empty { height:0; }
+  .camShots img { width:48px; height:48px; object-fit:cover; border-radius:6px; flex:none; border:1px solid #555; }
   .camBtns { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:10px; }
   .camBtns .btn { background:#333; color:#fff; padding:10px 8px; font-size:14px; }
   .camBtns .btn.main { background:var(--main); }
   .shutter { width:72px; height:72px; border-radius:50%; border:5px solid #fff; background:#fff; box-shadow:inset 0 0 0 3px #000; cursor:pointer; padding:0; }
   .shutter:active { transform:scale(.94); }
+  /* スマホを横にしたときは、操作を右に寄せて映像を高さいっぱいに */
+  @media (orientation:landscape) and (max-height:500px) {
+    .cam { flex-direction:row; }
+    .cam video { width:auto; min-width:0; height:100%; }
+    .camPanel { width:190px; flex:none; display:flex; flex-direction:column; justify-content:flex-end; padding-top:56px; padding-right:calc(10px + env(safe-area-inset-right)); box-sizing:content-box; }
+    .camBtns { grid-template-columns:1fr 1fr; justify-items:center; }
+    .camBtns .shutter { grid-column:1 / -1; grid-row:1; }
+    .camSheet { left:auto; right:100%; bottom:0; width:min(420px, 60vw); max-height:100vh; border-radius:14px 0 0 0; }
+  }
   .camFlash { position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none; transition:opacity .15s; }
   .camFlash.on { opacity:.7; transition:none; }
   .camBtnTop { background:rgba(255,255,255,.15); color:#fff; border:0; border-radius:999px; padding:8px 16px; font-size:15px; cursor:pointer; }
@@ -414,14 +428,17 @@ try{if(location.hostname==='nonohp.github.io'){
 
 <!-- カメラ撮影モード -->
 <div class="cam hidden" id="cam">
-  <video id="camVideo" playsinline autoplay muted></video>
+  <video id="camVideo" playsinline autoplay muted onclick="camSheet(false)"></video>
   <div class="camFlash" id="camFlash"></div>
   <div class="camTop"><span id="camInfo"></span><button class="camBtnTop" onclick="camClose()">終了</button></div>
   <div class="camWarn hidden" id="camWarn"><div id="camWarnText"></div><button id="camWarnBtn" onclick="loginAndResend()"></button></div>
   <div class="camPanel">
+    <div class="camSheet hidden" id="camSheet">
     <div class="chips" id="camCond"></div>
-    <input type="text" id="camMemo" placeholder="ひとことメモ（例：通電確認済み・箱なし）なくてもよい">
-    <label class="camRet"><input type="checkbox" id="camReturn">返品可にする（チェックしなければ返品不可）</label>
+    <input type="text" id="camMemo" oninput="renderCamInfoBtn()" placeholder="ひとことメモ（例：通電確認済み・箱なし）なくてもよい">
+    <label class="camRet"><input type="checkbox" id="camReturn" onchange="renderCamInfoBtn()">返品可にする（チェックしなければ返品不可）</label>
+    </div>
+    <button class="camInfoBtn" id="camInfoBtn" onclick="camSheet()"></button>
     <div class="camShots" id="camShots"></div>
     <div class="camBtns">
       <button class="btn" onclick="camUndo()">1枚消す</button>
@@ -762,7 +779,7 @@ async function camOpen() {
     return;
   }
   if (!(await ensureLogin())) return;
-  CAM.shots = []; CAM.cond = ''; CAM.done = 0; $('camMemo').value = '';
+  CAM.shots = []; CAM.cond = ''; CAM.done = 0; $('camMemo').value = ''; camSheet(false);
   $('cam').classList.remove('hidden');
   renderCam();
   await camStart();
@@ -783,7 +800,19 @@ function camStopStream() {
   if (CAM.stream) CAM.stream.getTracks().forEach(t => t.stop());
   CAM.stream = null;
 }
+/** 状態・メモの欄を開く・閉じる（引数なしは切りかえ） */
+function camSheet(open) {
+  const box = $('camSheet');
+  box.classList.toggle('hidden', open === undefined ? !box.classList.contains('hidden') : !open);
+  renderCamInfoBtn();
+}
+function renderCamInfoBtn() {
+  const b = $('camInfoBtn'), open = !$('camSheet').classList.contains('hidden'), memo = $('camMemo').value.trim();
+  b.classList.toggle('none', !CAM.cond && !open);
+  b.textContent = open ? '▼ 閉じる' : '▲ 状態：' + (CAM.cond || '未選択（押して選ぶ）') + ($('camReturn').checked ? '・返品可' : '') + (memo ? '／' + memo : '');
+}
 function renderCam() {
+  renderCamInfoBtn();
   renderCamWarn();
   $('camInfo').textContent = `${CAM.done + 1}品目・${CAM.shots.length}枚` + (CAM.done ? `（保存済み ${CAM.done}品）` : '');
   renderChips('camCond', STATE.conditions, CAM.cond, c => { CAM.cond = (CAM.cond === c ? '' : c); renderCam(); });
@@ -825,7 +854,7 @@ function camNext() {
     buyPrice: ''
   });
   CAM.shots.forEach(s => URL.revokeObjectURL(s.url));
-  CAM.shots = []; CAM.cond = ''; CAM.done++; $('camMemo').value = ''; $('camReturn').checked = false;
+  CAM.shots = []; CAM.cond = ''; CAM.done++; $('camMemo').value = ''; $('camReturn').checked = false; camSheet(false);
   renderCam();
   toast(`${CAM.done}品目を送ります。次の商品をどうぞ`);
   return true;
@@ -904,7 +933,7 @@ async function checkInbox() {
     const list = await call('apiListInbox');
     STATE.inbox = list;
     list.forEach(r => {
-      if (QUEUE.some(q => q.origId === r.id)) return;
+      if (DELETED.has(r.id) || QUEUE.some(q => q.origId === r.id)) return;
       if (r.state !== '待ち' && r.state !== 'エラー') return;
       const m = r.meta || {};
       QUEUE.push({ id: ++queueSeq, inbox: true, origId: r.id, payload: m, state: r.state === 'エラー' ? 'エラー' : '受付中',
@@ -952,6 +981,19 @@ function renderHome() {
   $('btnTidy').firstChild.textContent = running ? `整理しています（残り ${running}件）` : '整理を実行';
 }
 
+const DELETED = new Set(); // 消した受付（読み直しと行きちがっても、一覧に戻さない）
+/** 受付中・エラーの受付を消す（ドライブのゴミ箱へ） */
+async function deleteInbox(q) {
+  if (!confirm(`この受付を消しますか？（写真ごとドライブのゴミ箱に入ります）\n${q.label}`)) return;
+  if (q.state !== '受付中' && q.state !== 'エラー') { toast('整理が始まったので消せません'); return; }
+  const before = q.state;
+  q.state = '削除中'; renderQueue();
+  try {
+    await call('apiDeleteInbox', q.origId);
+    DELETED.add(q.origId); QUEUE = QUEUE.filter(z => z !== q); toast('ドライブのゴミ箱に入れました');
+  } catch (e) { q.state = before; showMsg('削除できませんでした：' + errText(e)); }
+  renderQueue();
+}
 async function retryItem(q) {
   if (q.inboxErr) { await call('apiInboxRetry', q.origId); q.inboxErr = false; q.inbox = true; }
   q.state = '待ち'; q.error = ''; renderQueue();
@@ -1012,7 +1054,12 @@ function renderQueue() {
       b.onclick = () => retryItem(q).then(() => runQueue()).catch(e => showMsg(errText(e)));
       right.appendChild(b);
     }
-    if (q.state === '完了' || q.state === 'エラー' || q.state === '送信済') {
+    const inDrive = !SHOOT && q.origId && (q.state === '受付中' || q.state === 'エラー');
+    if (inDrive) {
+      const d = document.createElement('button'); d.className = 'btn sm'; d.textContent = '削除';
+      d.onclick = () => deleteInbox(q); right.appendChild(d);
+    }
+    if (!inDrive && (q.state === '完了' || q.state === 'エラー' || q.state === '送信済')) {
       const x = document.createElement('button'); x.className = 'btn sm'; x.textContent = '✕';
       x.onclick = () => { QUEUE = QUEUE.filter(z => z !== q); renderQueue(); }; right.appendChild(x);
     }

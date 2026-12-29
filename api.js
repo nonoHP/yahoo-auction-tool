@@ -890,6 +890,17 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: productName, mode
     });
   }
 
+  /** 受付（受付中・エラー）をドライブのゴミ箱へ。ほかの端末が処理中のものは消さない */
+  async function apiDeleteInbox(id) {
+    const f = await gjson(`${DRIVE}/${encodeURIComponent(id)}?fields=name,modifiedTime,trashed&supportsAllDrives=true`);
+    if (f.trashed) return;
+    const stale = f.name.startsWith(INBOX.WORK) && f.modifiedTime && Date.now() - Date.parse(f.modifiedTime) > INBOX_STALE_MS;
+    if (!f.name.startsWith(INBOX.WAIT) && !f.name.startsWith(INBOX.ERR) && !stale) throw new Error('処理中か、登録が終わったものなので削除できません');
+    await gjson(`${DRIVE}/${encodeURIComponent(id)}?fields=id&supportsAllDrives=true`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true })
+    });
+  }
+
   // 同時に処理している登録が使う番号・行（行に書き終わるまで押さえておく）
   const RESERVED = [];
   async function apiRegisterItem(payload) {
@@ -1454,7 +1465,7 @@ JSONのみで出力: {"startPrice": 数字, "buyPrice": 数字, "reason": "根�
   const API = {
     unlocked,
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, loginLeft: loginLeft, setupSheets: setupSheets, onLoginNeeded: null,
-    apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiListInbox, apiClaimInbox, apiInboxFiles, apiInboxError, apiInboxRetry, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
+    apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiListInbox, apiClaimInbox, apiInboxFiles, apiInboxError, apiInboxRetry, apiDeleteInbox, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal,
     apiMarkListed, apiApprove, apiMarkOldListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiGetPhotos, apiAddPhotos, apiGetRefPhotos, apiAddRefPhotos, apiDeleteRefPhoto, apiUseRefAsListing, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
     getSettings, auctownProblems, buildAuctownCsv, loadCategories, matchCategory, autoCategory,
     _test: { colL, toNum, yen, folderName, parseJsonLoose, addHistoryText, isTrue }
