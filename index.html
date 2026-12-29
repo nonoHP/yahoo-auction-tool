@@ -166,7 +166,7 @@ try{if(location.hostname==='nonohp.github.io'){
   .copyline { display:flex; gap:6px; align-items:center; }
   .copyline > :first-child { flex:1; }
   #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#333; color:#fff; padding:10px 18px; border-radius:999px; font-size:14px; opacity:0; transition:opacity .2s; pointer-events:none; z-index:99; }
-  #toast.show { opacity:.92; }
+  #toast.show { opacity:.92; } #toast.act { pointer-events:auto; opacity:1; } #toast button { margin-left:12px; border:0; border-radius:999px; background:#fff; color:#222; font-size:14px; font-weight:bold; padding:6px 14px; cursor:pointer; }
   .overlay { position:fixed; inset:0; background:rgba(255,255,255,.85); display:none; align-items:center; justify-content:center; flex-direction:column; z-index:50; font-size:15px; text-align:center; padding:20px; }
   .overlay.show { display:flex; }
   /* カメラ撮影モード */
@@ -400,6 +400,7 @@ try{if(location.hostname==='nonohp.github.io'){
     <div class="card hidden" id="reviewBar">
       <button class="btn main" id="btnOkNext" onclick="okNext()" title="⌘＋Enter でも押せます">✓ 出品OKにして次へ<span class="subl">あとでまとめて出品する</span></button>
       <button class="btn" id="btnQuick" onclick="openQuick()">⚡ すぐ出品<span class="subl">AppTool で今すぐ1件</span></button>
+      <button class="btn hidden" id="btnBack" onclick="backToCheck(STATE.current.no)">↩ 確認待ちに戻す</button>
       <button class="btn" id="btnSkip" onclick="skipNext()">あとで</button>
       <span class="hint" style="margin:0" id="reviewLeft"></span>
     </div>
@@ -607,10 +608,16 @@ function busy(text) {
   document.getElementById('overlayText').textContent = text || '処理中...';
   document.getElementById('overlay').classList.toggle('show', !!text);
 }
-function toast(text) {
+/** 下に出る短い知らせ。action＝{label, fn} を付けると、押せるボタンつきで長めに出す */
+function toast(text, action) {
   const t = document.getElementById('toast');
-  t.textContent = text; t.classList.add('show');
-  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2000);
+  t.textContent = text; t.classList.toggle('act', !!action);
+  if (action) {
+    const b = document.createElement('button'); b.textContent = action.label;
+    b.onclick = () => { t.classList.remove('show', 'act'); action.fn(); }; t.appendChild(b);
+  }
+  t.classList.add('show');
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show', 'act'), action ? 8000 : 2000);
 }
 function showMsg(text, type) {
   const box = document.getElementById('globalMsg');
@@ -1213,8 +1220,8 @@ function renderHome() {
   const oldTop = $('chkBox') ? $('chkBox').scrollTop : 0;
   const group = (title, rows) => { if (!rows.length) return; const h = document.createElement('div'); h.className = 'fg'; h.textContent = `${title}（${rows.length}）`; box.append(h, ...rows); };
   const cur = STATE.current && !$('viewDetail').classList.contains('hidden') ? STATE.current.no : '';
-  const itemRow = (it, cls, sub) => {
-    const row = flowRow(cls + (it.no === cur ? ' cur' : ''), `${it.no} ${it.name || '（名前なし）'}`, sub, null, () => loadDetail(it.no));
+  const itemRow = (it, cls, sub, btns) => {
+    const row = flowRow(cls + (it.no === cur ? ' cur' : ''), `${it.no} ${it.name || '（名前なし）'}`, sub, btns, () => loadDetail(it.no));
     if (cls === 'chk' && (!it.name || /不明/.test(it.name))) { const w = document.createElement('div'); w.className = 's warnT'; w.textContent = '⚠ 商品名が分かりませんでした'; row.firstChild.appendChild(w); }
     return row;
   };
@@ -1240,7 +1247,7 @@ function renderHome() {
   group('整理を待っている写真', waiting.map(q => flowRow('up', q.label, '✓ アップロード完了・説明文はまだ', [['削除', () => deleteInbox(q)]])));
   if (ready.length) {
     const d = document.createElement('details'); d.open = !!STATE.readyOpen; d.ontoggle = () => { STATE.readyOpen = d.open; };
-    const m = document.createElement('summary'); m.className = 'fg'; m.textContent = `出品OK（${ready.length}）`; d.append(m, ...ready.map(it => itemRow(it, 'ok', '✓ 確認済み。出品できます'))); box.appendChild(d);
+    const m = document.createElement('summary'); m.className = 'fg'; m.textContent = `出品OK（${ready.length}）`; d.append(m, ...ready.map(it => itemRow(it, 'ok', '✓ 確認済み。出品できます', [['戻す', () => backToCheck(it.no)]]))); box.appendChild(d);
   }
   const act = STATE.items.filter(it => needsAction(it) && it.status !== 'エラー').length;
   $('btnReady').classList.toggle('hidden', !ready.length); $('btnReady').textContent = `出品OKの${ready.length}件を出品する（ZIP・AppTool）`;
@@ -1280,8 +1287,23 @@ async function okNext() {
     if (item) openDetail(item);
     else if (next) await loadDetail(next.no);
     else { STATE.current = null; showTab('home'); }
-    toast(next ? `${no} を出品OKにしました` : `${no} を出品OKにしました。確認待ちは全部終わりです`);
+    toast(next ? `${no} を出品OKにしました` : `${no} を出品OKにしました。確認待ちは全部終わりです`, { label: '元に戻す', fn: () => backToCheck(no) });
   } catch (e) { showMsg(`${no} を出品OKにできませんでした：` + errText(e)); }
+  busy('');
+}
+/** 出品OK → 確認待ちに戻して、その商品を開く */
+async function backToCheck(no) {
+  const cur = STATE.current;
+  if ((STATE.dirty || STATE.listingDirty) && cur && cur.no !== no && !confirm(`${cur.no} に保存していない手直しがあります。捨てて ${no} を開きますか？`)) return;
+  if (cur && cur.no === no && (STATE.dirty || STATE.listingDirty)) { try { busy('保存しています...'); await saveEdits(); } catch (e) { busy(''); showMsg(errText(e)); return; } }
+  busy('確認待ちに戻しています...');
+  try {
+    const item = await call('apiApprove', no, false);
+    STATE.dirty = STATE.listingDirty = false;
+    const it = STATE.items.find(x => x.no === no); if (it) it.status = '生成済';
+    openDetail(item); refreshList().catch(() => {});
+    toast(`${no} を確認待ちに戻しました`);
+  } catch (e) { showMsg(`${no} を戻せませんでした：` + errText(e)); }
   busy('');
 }
 function skipNext() {
@@ -1523,6 +1545,7 @@ function openDetail(item, keepPhotos) {
   const review = item.status === '生成済';
   $('reviewBar').classList.toggle('hidden', !item.hasGenerated || !(review || item.status === '出品OK'));
   ['btnOkNext', 'btnSkip', 'reviewLeft'].forEach(id => $(id).classList.toggle('hidden', !review));
+  $('btnBack').classList.toggle('hidden', item.status !== '出品OK');
   if (!keepPhotos) { $('refUrl').value = ''; growText($('refUrl')); $('refMsg').textContent = ''; CANDS = []; drawCandBtn(); }
   drawSites();
   const note = $('dNote'); note.textContent = item.note; note.classList.toggle('hidden', !item.note);
@@ -1572,7 +1595,7 @@ function renderTrade(item) {
   if (item.relistCount >= STATE.hardToSell) { const w = p(`再出品が${item.relistCount}回になりました。値下げ・まとめ売り・処分を検討する目安です。`); w.className = 'hard'; add(w); }
 
   const s = item.status;
-  if (s === '出品OK') { add(p('出品OK です。一覧の「出品待ち」から ZIP にしてオークタウンに上げます。')); add(btn('確認待ちに戻す', 'sm', () => approve(false))); }
+  if (s === '出品OK') { add(p('出品OK です。一覧の「出品待ち」から ZIP にしてオークタウンに上げます。')); add(btn('確認待ちに戻す', 'sm', () => backToCheck(item.no))); }
   if (s === '解析済' || s === 'エラー') {
     add(btn('出品済みにする（もうヤフオクに出してある）', 'wide', () => markListed(true)));
   }
@@ -2113,12 +2136,6 @@ function markListed(flag) {
   if (!guardUnsaved()) return;
   const no = STATE.current.no;
   withItem('記録しています...', () => call('apiMarkListed', no, flag), flag ? '出品済みにしました' : '取り消しました');
-}
-function approve(flag) {
-  if (!guardUnsaved()) return;
-  if (STATE.listingDirty && !confirm('保存していない出品の項目があります。保存せずに進みますか？')) return;
-  const no = STATE.current.no;
-  withItem('記録しています...', () => call('apiApprove', no, flag), flag ? '出品OK にしました（出品待ちに入りました）' : '確認待ちに戻しました');
 }
 function markUnsold() {
   const no = STATE.current.no;
