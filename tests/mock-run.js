@@ -463,6 +463,13 @@ const ok = (label) => console.log('OK  ' + label);
     global.fetch = f0; sh[i] = keep; }
   ok('カテゴリを裏で決める・文に合わせて直す・自分で選んだものは守る');
 
+  // 落札相場のページをコピーした文を読む
+  { const page = 'ログイン\n「AB-1」\nの落札された商品\n180日間の落札相場\n最安\n683円\n平均\n17,772円\n最高\n103,009円\n116件\n\n1〜50件/116件\n\n送料無料\nカメラ AB-1 シルバー　#管理番号06\n\n落札\n15,100円\n開始\n3,000円\n24\n12/26 22:11終了\n出品中の商品\n出品\n\nAB-1 ジャンク\n\n落札\n1,980円\nYahoo!フリマ\n1\n12/22 13:52終了\n出品\n\nAB-1 新品\n落札 ２，５００円 開始 2,500円 未使用 1 12/1 9:05 終了\n';
+    const m = API.parseMarket(page); assert.deepStrictEqual([m.min, m.avg, m.max, m.count], [683, 17772, 103009, 116]);
+    assert.deepStrictEqual(m.items, [{ title: 'カメラ AB-1 シルバー　#管理番号06', price: 15100, date: '12/26', unused: false }, { title: 'AB-1 ジャンク', price: 1980, date: '12/22', unused: false }, { title: 'AB-1 新品', price: 2500, date: '12/1', unused: true }]);
+    assert.deepStrictEqual(API.parseMarket('関係ない文 100円').items, []); assert.strictEqual(API.parseMarket('').count, 0); }
+  ok('落札相場のコピーを読み取る');
+
   // 即決価格の標準は定価。分からなければ空。自分で決めた額は、作り直しても変えない
   { const reg = () => API.apiRegisterItem({ images: [img(1)], condition: '中古', template: '自動', startPrice: '', buyPrice: '' });
     listAns = 5980; let x = await reg(); assert.deepStrictEqual([x.buyPrice, x.startPrice, x.opts['定価'], x.opts['定価の根拠']], ['5980', '', '5980', '箱の表示']);

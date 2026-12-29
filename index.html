@@ -135,6 +135,10 @@ try{if(location.hostname==='nonohp.github.io'){
   .quick > div { background:#fff; border-radius:14px; padding:18px; width:min(440px,100%); max-height:100%; overflow-y:auto; }
   .quick .btn { width:100%; margin-top:10px; text-align:left; padding:14px; } .quick .btn.did::after { content:' ✓'; color:var(--ok); font-weight:bold; }
   .quick .btn.end { background:var(--ok); color:#fff; font-weight:bold; }
+  .mkStat { display:grid; grid-template-columns:repeat(4,1fr); gap:4px; } .mkStat div { background:#f3f3f6; border-radius:8px; padding:7px 2px; text-align:center; font-size:11px; color:var(--sub); } .mkStat b { display:block; font-size:15px; color:var(--text); }
+  .mkList { max-height:230px; overflow-y:auto; border:1px solid var(--line); border-radius:8px; margin-top:6px; }
+  .mkRow { display:grid; grid-template-columns:78px 62px minmax(0,1fr); gap:6px; padding:7px 8px; border-bottom:1px solid #eee; font-size:12px; cursor:pointer; align-items:center; } .mkRow b { text-align:right; font-size:13px; } .mkRow .d { color:var(--sub); } .mkRow .t { overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .mkRow.off { opacity:.4; text-decoration:line-through; }
   .flag { display:inline-block; background:#fff1d6; color:#8a5200; border-radius:6px; padding:3px 8px; font-size:12px; font-weight:bold; margin:6px 6px 0 0; }
   .flag.bad { background:#fdecec; color:var(--warn); }
   /* 広い画面：左に一覧、右に中身 */
@@ -426,10 +430,13 @@ try{if(location.hostname==='nonohp.github.io'){
       <div class="row" style="margin-top:6px"><span id="listInfo" style="font-size:13px;flex:1;min-width:150px"></span><button class="btn sm" id="btnList" onclick="useListPrice()"></button></div>
       <label class="fmt"><input type="checkbox" id="fAuction" onchange="setAuction(this.checked, true)">オークション形式にする（開始価格から競り合う）</label>
       <details>
-        <summary>売れやすい価格をAIに提案してもらう（相場から）</summary>
-        <p class="hint">「ヤフオク落札相場 ↗」を開いて、落札価格の部分をコピーして貼ると正確になります（空でも知識から推定します）。</p>
-        <textarea id="marketText" rows="3" placeholder="落札相場のページの文を貼る"></textarea>
-        <button class="btn wide" style="margin-top:8px" onclick="suggestPrice()">提案してもらう</button>
+        <summary>ヤフオクの落札相場を見る・価格を提案してもらう</summary>
+        <div class="copyline" style="margin-top:8px"><input type="text" id="mkWord" placeholder="検索する言葉（型式など）" onkeydown="if (event.key === 'Enter' && !event.isComposing) openMarket()"><button class="btn sm main" onclick="openMarket()">1. 相場を開く</button></div>
+        <p class="hint">開いた窓で、全部選んでコピー（⌘A → ⌘C）してから、ここに戻って押してください。</p>
+        <button class="btn wide" style="margin-top:6px" onclick="pasteMarket()">2. コピーした相場を貼る</button>
+        <textarea id="marketText" class="hidden" rows="2" style="margin-top:6px" placeholder="ここを押して貼り付け（⌘V）" oninput="readMarket(this.value)"></textarea>
+        <div id="mkResult"></div>
+        <button class="btn wide" style="margin-top:8px" onclick="suggestPrice()">売れやすい価格をAIに提案してもらう</button>
         <div id="priceSuggest" class="hint"></div>
       </details>
       <label class="lb">ヤフオクの商品の状態</label>
@@ -1903,11 +1910,62 @@ async function useListPrice() {
   } catch (e) { showMsg(errText(e)); }
   busy('');
 }
+// ---------- ヤフオクの落札相場（自分で開いてコピーした文を読む） ----------
+const MARKET = {}; // 管理番号 → 読み取った相場（この画面を閉じるまで）
+function openMarket() {
+  const w = $('mkWord').value.trim(); if (!w) { toast('検索する言葉を入れてください'); $('mkWord').focus(); return; }
+  const h = Math.min(900, screen.availHeight || 900), left = Math.max(0, (screen.availWidth || 1200) - 600);
+  if (!window.open('https://auctions.yahoo.co.jp/closedsearch/closedsearch?p=' + encodeURIComponent(w), 'yahooSouba', `width=580,height=${h},left=${left},top=0`)) toast('窓を開けませんでした。ブラウザでポップアップを許可してください');
+}
+async function pasteMarket() {
+  const box = $('marketText');
+  try { const t = await navigator.clipboard.readText(); if (t) { readMarket(t); return; } } catch (e) { /* 許可されなければ、下の欄に貼ってもらう */ }
+  box.classList.remove('hidden'); box.value = ''; box.focus(); toast('この欄に貼り付けてください（⌘V）');
+}
+function readMarket(text) {
+  if (!String(text).trim()) return;
+  const m = API.parseMarket(text);
+  if (!m.items.length) { $('marketText').classList.remove('hidden'); toast('相場を読み取れませんでした。落札相場のページを全部選んでコピーしたか、見てください'); return; }
+  m.off = new Set(); m.noJunk = false; MARKET[STATE.current.no] = m;
+  $('marketText').value = ''; $('marketText').classList.add('hidden');
+  drawMarket();
+}
+const JUNK = /ジャンク|動作未確認|未確認|現状|故障|部品取り|難あり/;
+/** 数に入れる落札例（自分で外したもの・ジャンク除外を引いたもの） */
+function marketRows(m) { return m.items.filter((x, i) => !m.off.has(i) && !(m.noJunk && JUNK.test(x.title))); }
+function drawMarket() {
+  const box = $('mkResult'), m = STATE.current && MARKET[STATE.current.no]; box.innerHTML = '';
+  if (!m) return;
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  const rows = marketRows(m), p = rows.map(x => x.price).sort((a, b) => a - b), n = p.length;
+  const mid = n ? (n % 2 ? p[(n - 1) / 2] : Math.round((p[n / 2 - 1] + p[n / 2]) / 2)) : 0, avg = n ? Math.round(p.reduce((a, b) => a + b, 0) / n) : 0;
+  if (m.avg) box.append(el('div', 'hint', `ヤフオクの表示（180日・${m.count.toLocaleString()}件）：最安 ${yen(m.min)}　平均 ${yen(m.avg)}　最高 ${yen(m.max)}`));
+  const st = el('div', 'mkStat');
+  [['最安', p[0]], ['まんなか', mid], ['平均', avg], ['最高', p[n - 1]]].forEach(([k, v]) => { const d = el('div', '', k); d.prepend(el('b', '', n ? yen(v) : '—')); st.appendChild(d); });
+  box.append(el('div', 'fg', `下の一覧の${n}件で計算`), st);
+  const bar = el('div', 'row'); bar.style.marginTop = '6px';
+  [['まんなかを即決価格に', mid], ['平均を即決価格に', avg]].forEach(([k, v]) => { const b = el('button', 'btn sm', k); b.disabled = !n; b.onclick = () => { $('fBuy').value = v; listingDirty(); toast(`即決価格を ${yen(v)} にしました`); }; bar.appendChild(b); });
+  const l = el('label', 'fmt'), c = el('input'); c.type = 'checkbox'; c.checked = m.noJunk; c.onchange = () => { m.noJunk = c.checked; drawMarket(); }; l.append(c, 'ジャンク・動作未確認を除く');
+  box.append(bar, l, el('div', 'hint', '関係ない商品は、押すと計算から外れます（もう一度押すと戻ります）。'));
+  const list = el('div', 'mkList');
+  m.items.forEach((x, i) => {
+    const off = m.off.has(i) || (m.noJunk && JUNK.test(x.title)), row = el('div', 'mkRow' + (off ? ' off' : ''));
+    row.append(el('b', '', yen(x.price)), el('span', 'd', x.date + (x.unused ? ' 未使用' : '')), el('span', 't', x.title)); row.title = x.title;
+    row.onclick = () => { if (m.off.has(i)) m.off.delete(i); else m.off.add(i); const y = list.scrollTop; drawMarket(); $('mkResult').querySelector('.mkList').scrollTop = y; };
+    list.appendChild(row);
+  });
+  box.appendChild(list);
+}
+/** AI に渡す相場の文（外したものは入れない） */
+function marketForAi(no) {
+  const m = MARKET[no]; if (!m) return '';
+  return `落札例（終了日・落札額・商品名）\n` + marketRows(m).map(x => `${x.date} ${x.price}円${x.unused ? '（未使用）' : ''} ${x.title}`).join('\n');
+}
 async function suggestPrice() {
   const no = STATE.current.no;
   busy('AIが価格を考えています...');
   try {
-    const r = await call('apiSuggestPrice', no, $('marketText').value, $('fAuction').checked);
+    const r = await call('apiSuggestPrice', no, marketForAi(no), $('fAuction').checked);
     $('fStart').value = r.startPrice; $('fBuy').value = r.buyPrice; listingDirty();
     $('priceSuggest').textContent = `提案：${priceText(r)}。${r.reason}`;
   } catch (e) { showMsg(errText(e)); }
@@ -1934,7 +1992,8 @@ function fillListing(item) {
   const o = Object.assign({}, STATE.optDefaults, item.opts), auc = isAuction(item);
   $('fBuy').value = item.buyPrice || (auc ? '' : item.startPrice); $('fStart').value = auc ? item.startPrice : '';
   $('fAuction').checked = auc; setAuction(auc);
-  drawList();
+  drawList(); drawMarket();
+  $('mkWord').value = [item.model, item.name].find(x => x && !/不明/.test(x)) || ''; $('priceSuggest').textContent = ''; $('marketText').value = ''; $('marketText').classList.add('hidden');
   $('fDuration').value = item.duration; $('fReturn').value = item.returnable ? '1' : '';
   const nums = (id, from, to, unit, v) => {
     const el = $(id); el.innerHTML = '';

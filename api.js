@@ -1356,6 +1356,24 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: known(productName
   }
 
   /** 相場を見て開始価格・即決価格の案を出す（相場ページの文を貼ってもらう） */
+  /**
+   * ヤフオクの落札相場のページを、自分で開いて全部コピーした文を読み取る（このツールからページを取りに行くことはしない。ヤフオクが機械での読み取りを断っているため）
+   * → {min, avg, max, count, items:[{title, price, date, unused}]}（読めなかった数字は 0）
+   */
+  function parseMarket(text) {
+    const t = String(text || '').replace(/\r/g, '').replace(/[\t\u00a0]/g, ' ').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/，/g, ',');
+    const num = s => Number(String(s || '').replace(/[^0-9]/g, '')) || 0;
+    const stat = k => num((t.match(new RegExp(k + '\\s*([0-9][0-9,]*)\\s*円')) || [])[1]);
+    const at = t.indexOf('落札相場'), head = at >= 0 ? t.slice(at, at + 300) : '';
+    const items = [], re = /落札\s*([0-9][0-9,]*)\s*円([\s\S]{0,160}?)([0-9]{1,2}\/[0-9]{1,2})\s+[0-9]{1,2}:[0-9]{2}\s*終了/g;
+    let m;
+    while ((m = re.exec(t))) {
+      const title = t.slice(0, m.index).split('\n').map(x => x.trim()).filter(Boolean).pop() || '';
+      items.push({ title: title, price: num(m[1]), date: m[3], unused: /未使用/.test(m[2]) });
+    }
+    const s = at >= 0 ? stat : () => 0;
+    return { min: s('最安'), avg: s('平均'), max: s('最高'), count: num((head.match(/([0-9][0-9,]*)\s*件/) || [])[1]) || items.length, items: items };
+  }
   async function apiSuggestPrice(no, marketText, auction) {
     const r = await readRow(await findRowByNo(no));
     const prompt = `あなたはヤフオク出品のプロです。次の商品の${auction ? '開始価格と即決価格' : '即決価格'}を提案してください。
@@ -1773,7 +1791,7 @@ JSONのみで出力: {"category": "大分類 > … > 一番下"}` }], true);
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, loginLeft: loginLeft, setupSheets: setupSheets, onLoginNeeded: null,
     apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiListInbox, apiClaimInbox, apiInboxFiles, apiInboxError, apiInboxRetry, apiDeleteInbox, apiReserveNo, apiReleaseNo, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal, apiSetAddUrl,
     apiMarkListed, apiApprove, apiMarkOldListed, apiMarkUnsold, apiRelist, apiMarkSold, apiSetDeal, apiSuggestPrice, apiFindListPrice, apiGetPhotos, apiPrefetchPhotos, apiSavePhotoOrder, apiFitTitle, apiAddPhotos, apiGetRefPhotos, apiAddRefPhotos, apiDeleteRefPhoto, apiUseRefAsListing, apiDeletePhoto, apiDownloadPhotosZip, apiGetPhotoFiles,
-    getSettings, auctownProblems, buildAuctownCsv, loadCategories, matchCategory, resolveCategory, apiRefreshCategory, apiFillCategoryId,
+    getSettings, auctownProblems, buildAuctownCsv, loadCategories, matchCategory, resolveCategory, parseMarket, apiRefreshCategory, apiFillCategoryId,
     _test: { cutTitle, colL, toNum, yen, folderName, parseJsonLoose, addHistoryText, isTrue }
   };
   window.API = API;
