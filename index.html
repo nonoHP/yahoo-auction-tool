@@ -2344,7 +2344,13 @@ function renderRefPhotos(list) {
 async function fetchRef(url) {
   const res = await fetch('/ref-fetch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: url }) });
   if (!res.ok) throw new Error((await res.text()).slice(0, 100) || `読めませんでした（${res.status}）`);
-  return { kind: res.headers.get('X-Ref-Kind'), url: res.headers.get('X-Ref-Url') || url, charset: res.headers.get('X-Ref-Charset') || '', type: res.headers.get('Content-Type'), buf: await res.arrayBuffer() };
+  const r = { kind: res.headers.get('X-Ref-Kind'), url: res.headers.get('X-Ref-Url') || url, charset: res.headers.get('X-Ref-Charset') || '', type: res.headers.get('Content-Type'), buf: await res.arrayBuffer() };
+  if (isRobotPage(r)) { const e = new Error('ロボットかどうかの確認画面が返ってきました'); e.robot = true; throw e; }
+  return r;
+}
+/** 商品ページの代わりに返ってくる「ショッピングを続ける」などの確認画面か（Amazon に多い。本物のページは数百KBある） */
+function isRobotPage(r) {
+  return r.kind === 'html' && r.buf.byteLength < 20000 && /ショッピングを続け|continue shopping|validateCaptcha|robot check/i.test(decodePage(r));
 }
 /** 通販サイトの小さい画像のURLを、大きい画像のURLにする（分かるものだけ） */
 function bigImageUrl(u) { return /(media-amazon|ssl-images-amazon)\.com/.test(u) ? u.replace(/\._[^/]*_(?=\.[a-z]+$)/i, '') : u; }
@@ -2424,6 +2430,8 @@ async function loadSites(urls, onlyPhotos) {
   let n = 0;
   got.forEach(g => {
     const host = new URL(g.u).hostname;
+    if (g.e) NG_SITES.add(g.u); else NG_SITES.delete(g.u);
+    if (g.e && g.e.robot) { notes.push(`${host}：自動では読めませんでした（${errText(g.e)}）。\n${PASTE_HOW}`); return; }
     if (g.e) { notes.push(`${host}：写真は読めませんでした（${errText(g.e)}）。画像を直接ドラッグしてください。文章は、作り直すときに AI が読みに行きます`); return; }
     if (g.r.kind === 'image') return;
     const l = pageImages(g.r); n += l.length; addCands(l);
@@ -2437,6 +2445,27 @@ async function loadSites(urls, onlyPhotos) {
 }
 // ---------- 商品ページの写真を選ぶ ----------
 const PAGES = new Map(); // 読んだページ（10分だけ覚えて、文を作るときに使い回す）
+const NG_SITES = new Set(); // 読めなかったサイト（ページを貼り付けたとき、どのURLの中身かを決める）
+const PASTE_HOW = 'パソコンなら、次のやり方で写真も文章も入ります。\n① 上のリンクから商品ページを開く\n② ページの何もない所を押してから、全部選んでコピー（Windows は Ctrl+A → Ctrl+C、Mac は ⌘A → ⌘C）\n③ この画面に戻り、URLの欄に貼り付ける（Ctrl+V／⌘V）';
+/** 自分のブラウザで開いた商品ページを、丸ごとコピーして貼り付けたもの（HTML）を、読んだページとして使う */
+async function takePastedPage(html) {
+  const no = STATE.current.no, sites = siteUrls(STATE.current.addUrl), msg = $('refMsg');
+  const u = sites.find(x => NG_SITES.has(x)) || sites.find(x => !PAGES.has(x)) || sites[sites.length - 1];
+  if (!u) { msg.textContent = '先に、このページのURLを入れて「読み込む」を押してください。そのあとで貼り付けてください'; return; }
+  const r = { kind: 'html', url: u, charset: 'utf-8', type: 'text/html', pasted: true, buf: new TextEncoder().encode(html).buffer };
+  PAGES.set(u, { r, at: Infinity }); NG_SITES.delete(u); // 貼り付けた分は、画面を閉じるまで使う
+  const l = pageImages(r); addCands(l); drawCandBtn();
+  msg.textContent = `貼り付けたページを読みました（${new URL(u).hostname}・写真${l.length}枚）`;
+  if (l.length) openCands(); else if (STATE.current && STATE.current.no === no) await rewriteFromSites('');
+}
+document.addEventListener('paste', ev => {
+  if (SHOOT || !STATE.current || $('viewDetail').classList.contains('hidden') || document.querySelector('.quick, .picker, .viewer, .sel')) return;
+  const t = ev.target; if (t !== $('refUrl') && t.closest && t.closest('input,textarea,select,[contenteditable]')) return;
+  const html = ev.clipboardData ? ev.clipboardData.getData('text/html') : ''; if (!html) return;
+  const doc = new DOMParser().parseFromString(html, 'text/html'); doc.querySelectorAll('script,style').forEach(x => x.remove());
+  if (doc.body.textContent.replace(/\s+/g, '').length < 300) return; // URL やひとことの貼り付けは、ふつうに入れる
+  ev.preventDefault(); takePastedPage(html).catch(e => showMsg(errText(e)));
+});
 let CANDS = [];          // {id, src, ref:参考に入れる, sell:出品写真に入れる, doneRef, doneSell, bad:小さい・読めない}
 function addCands(urls) { urls.forEach(u => { if (!CANDS.some(c => c.src === u)) CANDS.push({ id: u, src: u, ref: false, sell: false }); }); }
 function drawCandBtn() {
@@ -2522,7 +2551,10 @@ API.readPage = async url => {
   if (doc.body) {
     doc.body.querySelectorAll('script,style,noscript,svg,iframe,nav,header,footer,select,button').forEach(x => x.remove());
     doc.body.querySelectorAll('br,p,div,li,tr,dt,dd,h1,h2,h3,h4').forEach(x => x.append('\n')); doc.body.querySelectorAll('td,th').forEach(x => x.append(' '));
-    out.push(doc.body.textContent.replace(/[ \t\u00a0]+/g, ' ').replace(/\s*\n\s*/g, '\n'));
+    let text = doc.body.textContent.replace(/[ \t\u00a0]+/g, ' ').replace(/\s*\n\s*/g, '\n');
+    // 自分のブラウザから貼り付けたページには、自分の名前や届け先が載っている。AI には渡さない
+    if (r.pasted) text = text.replace(/お届け先[^\n]*\n[^\n]*\d{3}-\d{4}[^\n]*/g, '').split('\n').filter(l => !/お届け先|こんにちは|\d{3}-\d{4}(?!\d)|さんの?(アカウント|Amazon)|^[^。、]{1,20}さん$/.test(l)).join('\n');
+    out.push(text);
   }
   return out.join('\n').trim();
 };
