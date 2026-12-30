@@ -69,7 +69,7 @@ const seenPrompts = [];
 let expectUrlInfo = true;
 let listAns = 2480; // AI が答える定価
 let findName = false, urlNg = false;
-let longTitle = '', shortTitles = []; // タイトルが長すぎるときの試験用
+let refineAns = [], refineSeen = []; let longTitle = '', shortTitles = []; // タイトルが長すぎるときの試験用
 function geminiAnswer(body) {
   const text = body.contents[0].parts[0].text;
   const imgs = body.contents[0].parts.filter(p => p.inlineData).length;
@@ -91,6 +91,7 @@ function geminiAnswer(body) {
   if (text.includes('次の商品の定価を調べて')) return JSON.stringify({ listPrice: listAns, listPriceNote: listAns ? '参考サイトの記載' : 'オープン価格' });
   if (text.includes('# カテゴリの候補')) return JSON.stringify({ n: 0 });
   if (text.includes('上限を超えています')) return JSON.stringify({ title: shortTitles.shift() || '' });
+  if (text.includes('修正指示が入りました') && refineAns.length) { refineSeen.push(text); return JSON.stringify({ title: refineAns.shift(), description: '直した説明' }); }
   if (text.includes('修正指示が入りました') && longTitle) return JSON.stringify({ title: longTitle, description: '直した説明' });
   if (text.includes('修正指示が入りました')) return JSON.stringify({ title: '【美品】テック★モニター★PM-15', description: '直した説明' });
   if (text.includes('タイトルと商品説明文を作成')) {
@@ -392,6 +393,19 @@ const ok = (label) => console.log('OK  ' + label);
     global.fetch = realF;
     assert(injected, '注入が走った'); }
   ok('他の端末が同じ行・番号を先に使っていたら、上書きせず止める');
+
+  // AI で直しても、タイトルの決まり（【　】・★・型式）を守る。外れたら1回だけやり直し、だめなら元のまま
+  { const base = '【未使用】テック★ポータブルモニター★PM-15★15.6インチ'; await API.apiSaveFinal('G0002', base, '説明');
+    refineAns = ['【未使用】 テック ☆ ポータブルモニター ★ PM-15 ★★ 軽量 ★'];
+    assert.strictEqual((await API.apiRefine('G0002', '軽量と入れて', '')).title, '【未使用】テック★ポータブルモニター★PM-15★軽量', '記号のゆれをそろえる');
+    assert(refineSeen[0].includes('構成例: 【状態】メーカー★商品名★型式') && refineSeen[0].includes('- 型式: PM-15'), '最初と同じ決まりを渡す');
+    await API.apiSaveFinal('G0002', base, '説明'); refineSeen = []; refineAns = ['テックの軽量ポータブルモニターです', '【未使用】テック★ポータブルモニター★PM-15★軽量'];
+    assert.strictEqual((await API.apiRefine('G0002', '軽量と入れて', '')).title, '【未使用】テック★ポータブルモニター★PM-15★軽量'); assert(refineSeen.length === 2 && refineSeen[1].includes('★で区切られていない'));
+    await API.apiSaveFinal('G0002', base, '説明'); refineAns = ['【未使用】テック★モニター', '【未使用】テック★モニター'];
+    await assert.rejects(API.apiRefine('G0002', '短く', ''), /元のタイトルのまま.*PM-15/); assert.strictEqual((await API.apiGetItem('G0002')).title, base);
+    refineAns = ['【未使用】テック★モニター']; assert.strictEqual((await API.apiRefine('G0002', '型式を消して', '')).title, '【未使用】テック★モニター', '頼まれたときは消せる');
+    refineSeen = []; refineAns = ['x']; await API.apiRefine('G0002', '', '短く'); assert(!refineSeen[0].includes('タイトルの決まり')); refineAns = []; }
+  ok('AI で直したタイトルも、決まりどおりの形にする');
 
   // タイトルが上限を超えたら AI で縮める。縮まらなければ★の後ろから外す（状態の【　】は残す）
   { const len = t => [...t].length;

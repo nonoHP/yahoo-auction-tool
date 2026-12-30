@@ -656,7 +656,7 @@ JSONのみで出力: {"listPrice": 数字か空欄, "listPriceNote": "根拠"}`,
 
   /** タイトルを上限の文字数に収める。超えていれば AI で縮め、それでも超えたら★の後ろの要素から外す */
   async function fitTitle(title, max) {
-    const clean = t => String(t || '').replace(/\s*\n\s*/g, '').trim(), len = t => [...t].length;
+    const clean = tidyTitle, len = t => [...t].length;
     const orig = clean(title);
     if (len(orig) <= max) return orig;
     try {
@@ -695,16 +695,34 @@ ${cur}
   }
   async function apiFitTitle(title) { return fitTitle(title, (await getSettings()).titleMax); }
 
-  /** タイトル・説明文・状態・カテゴリの決まり（出品文の作り直しと、登録時のまとめ呼び出しで共通） */
-  function listingRules(o) {
-    return `2. **タイトル**:
- - 構成例: 【状態】メーカー★商品名★型式★主要スペック★特徴
+  /** タイトルの書き方。最初に作るときも、AI で直すときも、同じ決まりを使う */
+  function titleRules(max) {
+    return ` - 構成例: 【状態】メーカー★商品名★型式★主要スペック★特徴
  - 必ず【　】を使うこと：状態・動作確認の区分（【未使用】【通電確認済】【動作未確認】【ジャンク】【純正品】など）を1つ以上、【　】で囲む。手入力情報から言える区分だけを使い、事実にないことは書かない。
  - 各要素の区切りは必ず記号「★」にする。要素の間にスペースは使わない。
  - 商品名（メーカー名＋正式な商品名）と型式は、最も大事な検索語なので、略さず正式名称のまま、1つのまとまりで書く。「PowerShot A3300 IS」のように途中の半角スペースがある名前や型式は、そのままの形で書き、途中を★で割らない（例：Canon★PowerShot A3300 IS★1600万画素）。型式は写真・手入力情報から確実なものだけを書き、作らない。
  - **状態表示**: 「手入力状態・情報」に基づき、ポジティブな要素（未使用、美品など）はタイトルの**先頭**に【未使用】のように記載。ネガティブな要素（ジャンク、不備ありなど）は**末尾**に記載。
- - 全角30〜60文字程度。記号・半角も1文字と数えて、絶対に${o.s.titleMax}文字を超えないこと。改行は入れないこと。
- - 検索結果には先頭32文字ほどしか表示されないので、大事な語（メーカー・商品名・型式）を前に置くこと。
+ - 全角30〜60文字程度。記号・半角も1文字と数えて、絶対に${max}文字を超えないこと。改行は入れないこと。
+ - 検索結果には先頭32文字ほどしか表示されないので、大事な語（メーカー・商品名・型式）を前に置くこと。`;
+  }
+  /** 記号のゆれをそろえる（☆・★の前後の空白・★の重なり・先頭の【　】の後ろの★） */
+  function tidyTitle(t) {
+    return String(t || '').replace(/\s*\n\s*/g, '').replace(/☆/g, '★').replace(/[\s　]*★[\s　★]*/g, '★').replace(/[\s　]*(【[^】]*】)[\s　]*/g, '$1').replace(/^★+|★+$/g, '').replace(/^((?:【[^】]*】)+)★/, '$1').trim();
+  }
+  /** 直したタイトルが決まりから外れていないか。外れているところを文で返す（空ならよい） */
+  function titleProblems(t, before, inst, model) {
+    const ng = [], norm = x => String(x || '').replace(/[\s　]/g, '').toLowerCase();
+    if (!/【[^】]+】/.test(t)) ng.push('【　】で囲んだ状態・動作確認の区分がない');
+    if (!t.replace(/【[^】]*】/g, '').replace(/^★|★$/g, '').includes('★')) ng.push('要素が★で区切られていない');
+    if (norm(model).length > 1 && norm(before).includes(norm(model)) && !norm(t).includes(norm(model)) && !/型/.test(inst) && !norm(inst).includes(norm(model))) ng.push(`型式「${model}」が消えているか、途中で割れている`);
+    (before.match(/【[^】]*(?:ジャンク|未確認|不備|不良|故障|欠品|難あり)[^】]*】/g) || []).forEach(k => { const w = k.slice(1, -1); if (!t.includes(w) && !inst.includes(w) && !/状態|動作|確認|【/.test(inst)) ng.push(`${k}が消えている`); });
+    return ng;
+  }
+
+  /** タイトル・説明文・状態・カテゴリの決まり（出品文の作り直しと、登録時のまとめ呼び出しで共通） */
+  function listingRules(o) {
+    return `2. **タイトル**:
+${titleRules(o.s.titleMax)}
 
 3. **商品説明文**:
  - 以下のテンプレート構成（見出し・番号・◆・箇条書き）は一字一句変えず、厳守してください。主観的な表現は避け、客観的な事実を中心に記述してください。
@@ -855,27 +873,46 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: known(productName
     await setCells(row, cells);
   }
 
-  async function refineCore(currentTitle, currentDesc, titleInst, descInst) {
+  /** info：台帳の {name, model, maker, condition}。タイトルか説明文の、指示のあるほうだけを直す */
+  async function refineCore(currentTitle, currentDesc, titleInst, descInst, info) {
     const s = await getSettings();
-    const prompt = `
+    const ask = retry => callGemini([{ text: `
 あなたはヤフオク出品のプロです。以下のタイトルと商品説明文に対し、修正指示が入りました。
-指示に従って修正版を作成してください。指示がない項目は元のままで構いません。
-タイトルは記号・半角も1文字と数えて、絶対に${s.titleMax}文字を超えないこと。改行は入れないこと。
-
+指示に従って、${[titleInst && 'タイトル', descInst && '説明文'].filter(Boolean).join('と')}の修正版を作成してください。指示された所だけを直し、ほかの言葉・順番・記号は元のまま残してください。
+${titleInst ? `
+# タイトルの決まり（修正しても必ず守る。元のタイトルがこの形でなければ、この形に整える）
+${titleRules(s.titleMax)}
+ - 修正指示が短い言葉でも、タイトル全体を文章や別の形にしない。足す言葉は、★で区切った1つの要素として入れる。
+ - 元のタイトルにある要素は、短くする・消す指示がなければ全部残す。「大人気」「美品」「お買い得」など、上の情報に根拠のない言葉は、指示にない限り足さない。
+` : ''}
 # 元の情報
+- 商品名: ${info.name || '不明'}
+- 型式: ${info.model || '不明'}
+- メーカー: ${info.maker || '不明'}
+- 手入力状態・情報: ${info.condition || 'なし'}
 - 現在のタイトル: ${currentTitle}
 - 現在の説明文: ${currentDesc}
 
 # 修正指示
 - タイトルへの指示: ${titleInst || 'なし'}
 - 説明文への指示: ${descInst || 'なし'}
-
+${retry || ''}
 # 出力形式 (JSONのみ)
-{"title": "修正後のタイトル", "description": "修正後の商品説明文", "category": "修正後の内容に合うヤフオクのカテゴリ（大分類 > … > 一番下の階層）"}
-`;
-    const result = await callGemini([{ text: prompt }], true);
-    if (!result.title || !result.description) throw new Error('修正結果が空でした');
-    result.title = await fitTitle(result.title, s.titleMax);
+{${titleInst ? '"title": "修正後のタイトル", ' : ''}${descInst ? '"description": "修正後の商品説明文", ' : ''}"category": "修正後の内容に合うヤフオクのカテゴリ（大分類 > … > 一番下の階層）"}
+` }], true);
+    let result = await ask();
+    if (titleInst) {
+      let ng = [];
+      for (let i = 0; i < 2; i++) {
+        if (!result.title) throw new Error('修正結果が空でした');
+        result.title = await fitTitle(result.title, s.titleMax);
+        ng = titleProblems(result.title, currentTitle, titleInst, info.model);
+        if (!ng.length || i) break;
+        result = Object.assign({}, result, await ask(`\n# 前の答えの直すところ\n前の答え「${result.title}」は決まりから外れていました：${ng.join('、')}。決まりどおりに作り直してください。\n`));
+      }
+      if (ng.length) throw new Error(`AI の直したタイトルが決まりから外れたので、元のタイトルのままにしました（${ng.join('、')}）。指示を変えて、もう一度試してください`);
+    }
+    if (descInst && !result.description) throw new Error('修正結果が空でした');
     return result;
   }
 
@@ -1266,7 +1303,8 @@ ${listingRules({ no: no, s: s, returnable: isReturnable, name: known(productName
     if (!titleInst && !descInst) throw new Error('直す指示を入れてください');
     const row = await findRowByNo(no);
     const r = await readRow(row);
-    const result = await refineCore(finalTitle(r), finalDesc(r), titleInst, descInst);
+    const result = await refineCore(finalTitle(r), finalDesc(r), titleInst, descInst,
+      { name: r[COL.NAME - 1], model: r[COL.MODEL - 1], maker: r[COL.MAKER - 1], condition: r[COL.CONDITION - 1] });
     // 指示のないほうは、AI が書きかえていても元のままにする
     if (!titleInst) result.title = finalTitle(r);
     if (!descInst) result.description = finalDesc(r);
