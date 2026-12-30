@@ -140,6 +140,31 @@ async function fetchRef(request) {
   } catch (e) { return ng('相手のサイトにつながりませんでした', 502); }
 }
 
+/**
+ * 型式で商品のページを探す（Parallel の無料の Web 検索。登録・鍵は不要、個人利用向け、回数の上限は非公開）。
+ * 送るのはメーカー・型式・商品名だけ。返すのは {url, title, text} の一覧
+ */
+const SEARCH_URL = 'https://mcp.parallel.ai/mcp', SEARCH_SID = () => (SEARCH_SID.v = SEARCH_SID.v || crypto.randomUUID());
+async function searchModel(request) {
+  const out = (b, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
+  if (request.method !== 'POST') return out({ error: 'Not Found' }, 404);
+  if (limited('search:' + ipOf(request), 20, 60 * 1000)) return out({ error: '検索の回数が多すぎます。1分ほど待ってください' }, 429);
+  const q = (await request.json().catch(() => null)) || {}, s = v => String(v || '').replace(/["\s]+/g, ' ').trim().slice(0, 80);
+  const maker = s(q.maker), word = s(q.model) || s(q.name);
+  if (!word) return out({ error: '型式がありません' }, 400);
+  try {
+    const res = await fetch(SEARCH_URL, { method: 'POST', signal: AbortSignal.timeout(25000), headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'web_search', arguments: { session_id: SEARCH_SID(),
+        objective: `${maker} ${word} のメーカー公式の商品ページと、仕様（寸法・重さ・電源・付属品・発売時期）`.trim(), search_queries: [`${maker} ${word} 公式`.trim(), `${word} 仕様`] } } }) });
+    if (res.status === 429) return out({ error: '無料の検索の上限に達しました。時間をおいて試してください' }, 429);
+    if (!res.ok) return out({ error: `検索サービスが応答しませんでした（${res.status}）` }, 502);
+    const t = await res.text(), line = t.trim().startsWith('{') ? t : (t.split(/\r?\n/).filter(l => l.startsWith('data:')).pop() || '').slice(5);
+    const r = JSON.parse(line).result || {}, data = r.structuredContent || JSON.parse(((r.content || [])[0] || {}).text || '{}');
+    if (r.isError || !Array.isArray(data.results)) return out({ error: '検索の結果を読めませんでした' }, 502);
+    return out({ results: data.results.filter(x => refUrlOk(x.url)).slice(0, 12).map(x => ({ url: x.url, title: String(x.title || '').slice(0, 200), text: [].concat(x.excerpts || []).join('\n').slice(0, 4000) })) });
+  } catch (e) { return out({ error: '検索サービスにつながりませんでした' }, 502); }
+}
+
 const html = (body, status = 200, extra = {}) =>
   new Response(body, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', ...extra } });
 
@@ -179,6 +204,7 @@ async function handle(request, env) {
     if (!(await same(cookieOf(request), good))) return html(loginPage(''), 401);
     if (url.pathname.startsWith('/gemini-api/')) return relayGemini(request, env, url);
     if (url.pathname === '/ref-fetch') return fetchRef(request);
+    if (url.pathname === '/model-search') return searchModel(request);
     const asset = await env.ASSETS.fetch(request);
     const res = new Response(asset.body, asset);
     res.headers.set('Cache-Control', asset.ok ? 'private, no-cache' : 'no-store');

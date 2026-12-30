@@ -394,6 +394,23 @@ const ok = (label) => console.log('OK  ' + label);
     assert(injected, '注入が走った'); }
   ok('他の端末が同じ行・番号を先に使っていたら、上書きせず止める');
 
+  // 型式で商品のページを探し、仕様と参考URLを台帳に入れる
+  { const f0 = global.fetch; let p = '', ans; const before = await API.apiGetItem('G0002');
+    global.fetch = async (u, o) => { if (String(u).includes('generateContent') && String(o.body).includes('型式で Web を検索')) { p = JSON.parse(o.body).contents[0].parts[0].text; return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(ans) }] } }] })); } return f0(u, o); };
+    API.searchWeb = async q => { assert.deepStrictEqual([q.maker, q.model], ['テック', 'PM-15']); return [
+      { url: 'https://kakaku.com/item/1', title: '価格', text: 'テック PM15 重さ 700g' }, { url: 'https://tech.example.co.jp/pm-15', title: 'PM-15 | テック', text: '画面 15.6インチ' },
+      { url: 'https://jp.mercari.com/item/9', title: 'PM-15 中古', text: 'PM-15 美品' }, { url: 'https://tech.example.co.jp/pm-15b', title: 'PM-15B', text: 'まぎらわしい PM-150 PM-15-X' }]; };
+    ans = { pages: [{ n: 1, kind: '公式', used: true }, { n: 2, kind: '公式', used: true }, { n: 9, kind: '公式', used: true }], spec: ['・画面：15.6インチ', '重さ：700g', '端子：USB-C', '説明だけ'], listPrice: '' };
+    const x = await API.apiFindProduct('G0002', '');
+    assert(!p.includes('mercari') && !p.includes('まぎらわしい'), '中古の出品と、型式違いは使わない');
+    assert.deepStrictEqual([x.found, x.official, x.count, x.item.spec], [true, 1, 3, '・画面：15.6インチ\n・重さ：700g\n・端子：USB-C']);
+    assert.deepStrictEqual(x.item.sources, [{ kind: '公式', url: 'https://tech.example.co.jp/pm-15' }, { kind: '販売・価格', url: 'https://kakaku.com/item/1' }], '価格.com は公式にしない');
+    assert.strictEqual(x.item.buyPrice, before.buyPrice, '定価が分からなければ価格は変えない');
+    API.searchWeb = async () => [{ url: 'https://a.example.com/', title: 'ZZ-15', text: '違う' }]; const y = await API.apiFindProduct('G0002', 'QQ-1');
+    assert(!y.found && y.item.model === 'PM-15' && y.item.sources.length === 2 && /写真のラベル/.test(y.message), '見つからなければ何も変えない');
+    delete API.searchWeb; global.fetch = f0; }
+  ok('型式で公式ページを探し、仕様と参考URLを残す');
+
   // AI で直しても、タイトルの決まり（【　】・★・型式）を守る。外れたら1回だけやり直し、だめなら元のまま
   { const base = '【未使用】テック★ポータブルモニター★PM-15★15.6インチ'; await API.apiSaveFinal('G0002', base, '説明');
     refineAns = ['【未使用】 テック ☆ ポータブルモニター ★ PM-15 ★★ 軽量 ★'];
@@ -433,7 +450,7 @@ const ok = (label) => console.log('OK  ' + label);
   // 即決のみ・出品の項目
   { const no = 'G0002', s = await API.getSettings(), base = { yahooCondition: '未使用', category: 'カテ', catId: '123', duration: '7', shipDays: '1～2日' };
     let x = await API.apiUpdateListing(no, { ...base, startPrice: '', buyPrice: '5000', returnable: false, opts: { '個数': '2', '終了時間': '22', '値下げ交渉': 'はい', '発送方法': 'ネコポス', '関係ない列': 'x' } });
-    assert.deepStrictEqual([x.startPrice, x.buyPrice, x.returnable], ['', '5000', false]); assert.deepStrictEqual(Object.fromEntries(Object.entries(x.opts).filter(([k]) => !k.startsWith('定価'))), { '個数': '2', '値下げ交渉': 'はい', '発送方法': 'ネコポス' }, '共通の設定と違うものだけ残す');
+    assert.deepStrictEqual([x.startPrice, x.buyPrice, x.returnable], ['', '5000', false]); assert.deepStrictEqual(Object.fromEntries(Object.entries(x.opts).filter(([k]) => !k.startsWith('定価') && k !== '参考にしたURL')), { '個数': '2', '値下げ交渉': 'はい', '発送方法': 'ネコポス' }, '共通の設定と違うものだけ残す');
     assert.strictEqual((await API.apiListItems()).find(i => i.no === no).buyPrice, '5000');
     const cell = (it, k) => { const [h, v] = API.buildAuctownCsv([{ ...it, desc: 'x', photos: [] }], s).split('\r\n').map(l => l.split(',')); return v[h.indexOf(k)]; };
     assert.deepStrictEqual(['開始価格', '即決価格', '個数', '値下げ交渉', 'ゆうパック', 'ゆうパケット', 'ネコポス', '終了時間', '返品の可否'].map(k => cell(x, k)), ['5000', '5000', '2', 'はい', 'いいえ', 'いいえ', 'はい', '22', '返品不可'], '即決のみ＝同じ金額');

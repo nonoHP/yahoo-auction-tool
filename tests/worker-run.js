@@ -98,6 +98,20 @@ const login = (pw, next, ip = '1.1.1.1') => worker.fetch(req('/__login', { metho
     assert.strictEqual((await worker.fetch(req('/ref-fetch', { headers: hdr }), env)).status, 404); }
   ok('参考サイトの中継（画像・ページだけ、内部の住所・大きすぎ・回数を止める）');
 
+  // 型式の検索：ログインした人だけ。送るのは商品のことだけ。結果は http(s) の普通の住所だけ返す
+  { const go = (b, h = hdr, ip = '7.7.7.7') => worker.fetch(req('/model-search', { method: 'POST', headers: { ...h, 'CF-Connecting-IP': ip }, body: JSON.stringify(b) }), env); let sent, ans;
+    const data = { results: [{ url: 'https://maker.example.com/p', title: '題', excerpts: ['あ', 'い'] }, { url: 'http://127.0.0.1/', title: 'x' }] };
+    global.fetch = async (u, o) => { sent = { u, o }; return ans(); };
+    ans = () => new Response('event: message\r\ndata: ' + JSON.stringify({ result: { content: [{ text: JSON.stringify(data) }] } }) + '\r\n\r\n');
+    assert.strictEqual((await go({ model: 'A-1' }, {})).status, 401);
+    r = await go({ maker: '甲', model: 'A-1"', name: '灯', memo: '秘密のメモ' }); assert.deepStrictEqual(await r.json(), { results: [{ url: 'https://maker.example.com/p', title: '題', text: 'あ\nい' }] });
+    assert(sent.u.startsWith('https://mcp.parallel.ai/') && !/秘密|ya_pass|7\.7\.7/.test(JSON.stringify(sent.o)), '余計なものを送らない');
+    ans = () => new Response(JSON.stringify({ result: { structuredContent: data } })); assert.strictEqual((await (await go({ name: '灯' })).json()).results.length, 1);
+    assert.strictEqual((await go({ maker: '甲' })).status, 400); ans = () => new Response('', { status: 429 }); r = await go({ model: 'A' }); assert(r.status === 429 && /上限/.test((await r.json()).error));
+    ans = () => new Response('こわれた'); assert.strictEqual((await go({ model: 'A' })).status, 502);
+    let l; for (let i = 0; i < 21; i++) l = await go({ model: 'A' }, hdr, '8.8.8.8'); assert.strictEqual(l.status, 429); }
+  ok('型式の検索（ログインした人だけ・商品のことだけ送る・上限と失敗を知らせる）');
+
   // 総当たり：10回まちがえたら止まる（正しいパスワードでも止まる）
   const t0 = Date.now(); let st = 0;
   for (let i = 0; i < 10; i++) st = (await login('wrong', '/', '9.9.9.9')).status;
