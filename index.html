@@ -531,6 +531,7 @@ try{if(location.hostname==='nonohp.github.io'){
       <p class="hint">商品名・型式・仕様の確認にだけ使います（状態・付属品の根拠にはしません）。</p>
       <label class="lb">型式で調べる（メーカーの公式ページなどを探して、仕様を取ります）</label>
       <div class="copyline"><input type="text" id="fModel" placeholder="例：HH-CE0819AH" onkeydown="if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); findByModel(); }"><button class="btn sm main" onclick="findByModel()">調べる</button></div>
+      <button class="btn sm" id="btnGoogle" style="margin-top:6px" onclick="googleModel()">🔍 この型式を Google で検索（別のタブ）</button>
       <div id="srcList"></div>
       <label class="lb">商品ページのURL（5つまで。改行か空白で区切れば、まとめて入れられます）</label>
       <div class="copyline"><textarea id="refUrl" class="grow" rows="1" inputmode="url" placeholder="https://" oninput="growText(this)" onkeydown="if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.isComposing) { event.preventDefault(); loadRefUrl(); }"></textarea><button class="btn sm main" onclick="loadRefUrl()">読み込む</button></div>
@@ -2458,6 +2459,13 @@ function drawSources() {
     row.append(k, a); box.appendChild(row);
   });
   const c = document.createElement('button'); c.className = 'btn sm'; c.textContent = 'URLをまとめてコピー'; c.onclick = () => copyText(l.map(x => `${x.kind}：${x.url}`).join('\n')); box.appendChild(c);
+}
+/** 入力欄の型式（空なら商品名）を、メーカー名と一緒に Google で開く。見つけたページは下の「商品ページのURL」に貼って読み込む */
+function googleModel() {
+  const it = STATE.current, ok = v => { v = String(v || '').trim(); return /不明/.test(v) ? '' : v; }, word = ok($('fModel').value) || ok(it.name);
+  if (!word) { toast('型式を入れてください'); $('fModel').focus(); return; }
+  const maker = ok(it.maker), q = maker && !word.toLowerCase().includes(maker.toLowerCase()) ? `${maker} ${word}` : word;
+  window.open('https://www.google.com/search?q=' + encodeURIComponent(q), '_blank', 'noopener');
 }
 async function findByModel() {
   const no = STATE.current.no, model = $('fModel').value.trim();
