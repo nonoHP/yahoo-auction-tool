@@ -11,6 +11,9 @@ window.addEventListener('message', async e => {
       zips = e.data.zips;
       const r = await chrome.runtime.sendMessage({ t: 'start', id: e.data.id, zips: zips.map(z => ({ name: z.name, count: z.count })) });
       if (!r || !r.ok) toPage({ t: 'fail', id: e.data.id, text: (r && r.text) || '拡張機能が動きませんでした' });
+    } else if (e.data.t === 'read') {
+      const r = await chrome.runtime.sendMessage({ t: 'read', url: e.data.url });
+      toPage(Object.assign({ ok: false, text: '拡張機能が動きませんでした' }, r, { t: 'read', id: e.data.id }));
     } else if (e.data.t === 'cancel') await chrome.runtime.sendMessage({ t: 'cancel', id: e.data.id });
   } catch (err) { toPage({ t: 'fail', id: e.data.id, text: '拡張機能が更新されたようです。このページを読み込み直してください' }); }
 });

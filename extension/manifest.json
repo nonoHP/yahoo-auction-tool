@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "ヤフオク出品ツール → オークタウン登録",
-  "version": "1.0",
-  "description": "ヤフオク出品ツールで作った ZIP を、オークタウンの出品予定商品リストに登録する（ヤフオクへの出品はしない）",
-  "permissions": ["storage"],
-  "host_permissions": ["https://auctown.jp/*", "https://yahoo-auction-tool.pages.dev/*"],
+  "name": "ヤフオク出品ツールの手伝い（オークタウン登録・Amazon読み取り）",
+  "version": "1.1",
+  "description": "ヤフオク出品ツールで作った ZIP を、オークタウンの出品予定商品リストに登録する（ヤフオクへの出品はしない）。URLを入れた Amazon の商品ページから、商品の情報を読む",
+  "permissions": ["storage", "scripting"],
+  "host_permissions": ["https://auctown.jp/*", "https://yahoo-auction-tool.pages.dev/*", "https://www.amazon.co.jp/*"],
   "background": { "service_worker": "background.js" },
   "content_scripts": [
     { "matches": ["https://yahoo-auction-tool.pages.dev/*"], "js": ["tool.js"], "run_at": "document_start" },

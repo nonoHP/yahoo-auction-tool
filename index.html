@@ -1861,14 +1861,14 @@ function listedCard(nos) {
   return { card, check };
 }
 /** 拡張機能の入れ方（パソコンの Chrome で最初に1回） */
-function extGuide() {
+function extGuide(title) {
   const d = document.createElement('details'); d.style.marginTop = '10px';
-  const s = document.createElement('summary'); s.textContent = 'オークタウンへの登録も自動にする（最初に1回だけ準備）'; s.style.cursor = 'pointer';
+  const s = document.createElement('summary'); s.textContent = title || 'オークタウンへの登録も自動にする（最初に1回だけ準備）'; s.style.cursor = 'pointer';
   const o = document.createElement('ol'); o.className = 'hint'; o.style.cssText = 'padding-left:20px;line-height:1.9';
   const a = document.createElement('a'); a.href = 'auctown-ext.zip'; a.download = 'auctown-ext.zip'; a.textContent = '拡張機能をダウンロード';
   const l1 = document.createElement('li'); l1.append(a, 'して、展開する（Windows は右クリック →「すべて展開」）。展開したフォルダは、このあとも消さずに置いておく');
   o.appendChild(l1);
-  ['Chrome のアドレス欄に chrome://extensions と入れて開く', '右上の「デベロッパー モード」をオンにする', '「パッケージ化されていない拡張機能を読み込む」を押し、展開した中の「extension」フォルダを選ぶ', 'このページを読み込み直す（「○件をオークタウンに登録」ボタンに変わります）']
+  ['Chrome のアドレス欄に chrome://extensions と入れて開く', '右上の「デベロッパー モード」をオンにする', '「パッケージ化されていない拡張機能を読み込む」を押し、展開した中の「extension」フォルダを選ぶ', 'このページを読み込み直す（オークタウンへの登録と、Amazon の読み取りが自動になります）', '前に入れたことがあるときは、先に古いほうの「削除」を押してから、新しいフォルダを読み込む']
     .forEach(t => { const li = document.createElement('li'); li.textContent = t; o.appendChild(li); });
   d.append(s, o);
   return d;
@@ -2348,6 +2348,34 @@ async function fetchRef(url) {
   if (isRobotPage(r)) { const e = new Error('ロボットかどうかの確認画面が返ってきました'); e.robot = true; throw e; }
   return r;
 }
+/** Amazon は中継サーバーを断るので、拡張機能（1.1〜）があれば、自分の Chrome で商品ページを開いて読む */
+const isAmazon = u => { try { return /^((www\.)?amazon\.co\.jp|amzn\.(asia|to))$/.test(new URL(u).hostname); } catch (e) { return false; } };
+const extCanRead = () => parseFloat(document.documentElement.dataset.auctownExt || '0') >= 1.1;
+const canExt = () => !/iPhone|iPad|Android/.test(navigator.userAgent);
+let EXTQ = Promise.resolve(); // タブを一度にいくつも開かないよう、1つずつ
+function readByExt(url) {
+  const run = () => new Promise((ok, ng) => {
+    const id = Math.random().toString(36).slice(2), end = () => { clearTimeout(tm); window.removeEventListener('message', on); };
+    const on = e => {
+      const m = e.data; if (e.source !== window || e.origin !== location.origin || !m || m.from !== 'auctown-ext' || m.id !== id) return;
+      end(); if (!m.ok || !m.page) { ng(new Error(m.text || '読めませんでした')); return; }
+      const d = document.implementation.createHTMLDocument(m.page.title);
+      m.page.images.forEach(s => { const i = d.createElement('img'); i.setAttribute('src', s); d.body.appendChild(i); });
+      const p = d.createElement('div'); p.textContent = m.page.text; d.body.appendChild(p);
+      ok({ kind: 'html', url: m.page.url, charset: 'utf-8', type: 'text/html', ext: true, text: m.page.text, buf: new TextEncoder().encode(d.documentElement.outerHTML).buffer });
+    };
+    const tm = setTimeout(() => { end(); ng(new Error('時間切れになりました')); }, 130000);
+    window.addEventListener('message', on);
+    window.postMessage({ from: 'auctown-tool', t: 'read', id: id, url: url }, location.origin);
+  });
+  const p = EXTQ.then(run); EXTQ = p.catch(() => {}); return p;
+}
+/** ページを読んで覚える。Amazon は拡張機能で、ほかは中継で */
+async function fetchPage(url) {
+  const r = isAmazon(url) && extCanRead() ? await readByExt(url) : await fetchRef(url);
+  if (r.kind === 'html') PAGES.set(url, { r, at: r.ext ? Infinity : Date.now() });
+  return r;
+}
 /** 商品ページの代わりに返ってくる「ショッピングを続ける」などの確認画面か（Amazon に多い。本物のページは数百KBある） */
 function isRobotPage(r) {
   return r.kind === 'html' && r.buf.byteLength < 20000 && /ショッピングを続け|continue shopping|validateCaptcha|robot check/i.test(decodePage(r));
@@ -2418,8 +2446,8 @@ async function loadRefUrl() {
 async function loadSites(urls, onlyPhotos) {
   const no = STATE.current.no, msg = $('refMsg'), still = () => STATE.current && STATE.current.no === no;
   const have = siteUrls(STATE.current.addUrl), notes = [];
-  msg.textContent = `${urls.length}件を読み込んでいます...`;
-  const got = await Promise.all(urls.map(u => fetchRef(u).then(r => { if (r.kind === 'html') PAGES.set(u, { r, at: Date.now() }); return r; }).then(r => ({ u, r }), e => ({ u, e }))));
+  msg.textContent = `${urls.length}件を読み込んでいます...` + (extCanRead() && urls.some(isAmazon) ? '\nAmazon のページを裏のタブで開いて読みます。確認画面が出たら「ショッピングを続ける」を押してください' : '');
+  const got = await Promise.all(urls.map(u => fetchPage(u).then(r => ({ u, r }), e => ({ u, e }))));
   const pages = got.filter(g => !(g.r && g.r.kind === 'image')), files = got.filter(g => g.r && g.r.kind === 'image').map(g => new File([g.r.buf], 'ref.jpg', { type: g.r.type }));
   const want = have.concat(pages.map(g => g.u)).filter((u, i, a) => a.indexOf(u) === i);
   if (want.length > MAX_SITES) notes.push(`サイトは${MAX_SITES}つまでです。入らなかったもの：${want.slice(MAX_SITES).map(u => new URL(u).hostname).join('、')}`);
@@ -2427,17 +2455,18 @@ async function loadSites(urls, onlyPhotos) {
   catch (e) { notes.push('URLを保存できませんでした：' + errText(e)); }
   if (files.length) await addRefFiles(files, no);
   if (!still()) return;
-  let n = 0;
+  let n = 0, needExt = false;
   got.forEach(g => {
     const host = new URL(g.u).hostname;
     if (g.e) NG_SITES.add(g.u); else NG_SITES.delete(g.u);
-    if (g.e && g.e.robot) { notes.push(`${host}：自動では読めませんでした（${errText(g.e)}）。\n${PASTE_HOW}`); return; }
+    if (g.e && g.e.robot) { notes.push(`${host}：自動では読めませんでした（${errText(g.e)}）。\n${PASTE_HOW}`); needExt = needExt || (isAmazon(g.u) && canExt() && !extCanRead()); return; }
     if (g.e) { notes.push(`${host}：写真は読めませんでした（${errText(g.e)}）。画像を直接ドラッグしてください。文章は、作り直すときに AI が読みに行きます`); return; }
     if (g.r.kind === 'image') return;
     const l = pageImages(g.r); n += l.length; addCands(l);
     if (!l.length) notes.push(`${host}：写真が見つかりませんでした。画像を直接ドラッグしてください`);
   });
   msg.textContent = notes.join('\n');
+  if (needExt) msg.appendChild(extGuide('Amazon も URL だけで読めるようにする（最初に1回だけ準備）'));
   drawCandBtn();
   const read = got.some(g => g.r && g.r.kind === 'html');
   if (n) openCands();
@@ -2541,8 +2570,9 @@ async function rewriteFromSites(note) {
 }
 /** ページの本文（AI に渡す）。商品のデータ・題名・説明・本文の順 */
 API.readPage = async url => {
-  const c = PAGES.get(url), r = c && Date.now() - c.at < 10 * 60 * 1000 ? c.r : await fetchRef(url);
+  const c = PAGES.get(url), r = c && Date.now() - c.at < 10 * 60 * 1000 ? c.r : await fetchPage(url);
   if (r.kind !== 'html') return '';
+  if (r.ext) return r.text;
   const doc = new DOMParser().parseFromString(decodePage(r), 'text/html'), out = [];
   const flat = v => { if (Array.isArray(v)) v.forEach(flat); else if (v && typeof v === 'object') { if (/Product/.test(String(v['@type']))) { const o = [].concat(v.offers || [])[0] || {}; [['商品名', v.name], ['ブランド', v.brand && (v.brand.name || v.brand)], ['型番', v.mpn || v.model || v.sku], ['説明', v.description], ['価格', o.price || o.lowPrice]].forEach(([k, x]) => { if (x && typeof x !== 'object') out.push(`${k}：${x}`); }); } if (v['@graph']) flat(v['@graph']); } };
   doc.querySelectorAll('script[type="application/ld+json"]').forEach(x => { try { flat(JSON.parse(x.textContent)); } catch (e) {} });
