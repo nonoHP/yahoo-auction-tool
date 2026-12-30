@@ -123,6 +123,13 @@ try{if(location.hostname==='nonohp.github.io'){
   body.dragRef .drop { border-color:var(--main); background:#eaf3ff; color:var(--main); font-weight:bold; }
   .site { display:flex; align-items:center; gap:6px; padding:6px 0; border-bottom:1px solid #eee; font-size:13px; } .site a { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#06c; }
   /* 商品ページの写真を選ぶ */
+  #dropTray { position:fixed; left:50%; bottom:12px; transform:translateX(-50%); width:min(760px, calc(100vw - 24px)); z-index:40; background:#fff; border:2px solid var(--main); border-radius:16px; padding:10px 12px; box-shadow:0 6px 24px rgba(0,0,0,.2); }
+  #dropTray .shots { display:flex; gap:8px; overflow-x:auto; padding:6px 2px; }
+  #dropTray .shot { position:relative; flex:0 0 72px; height:72px; border-radius:8px; background:#eee; font-size:11px; color:var(--sub); }
+  #dropTray .shot img { width:72px; height:72px; object-fit:cover; border-radius:8px; display:block; }
+  #dropTray .shot.ng { outline:3px solid #d33; }
+  #dropTray .shot button { position:absolute; top:2px; right:2px; width:24px; height:24px; padding:0; border:0; border-radius:50%; background:rgba(0,0,0,.65); color:#fff; font-size:12px; line-height:24px; cursor:pointer; }
+  body.tray { padding-bottom:190px; }
   .sel { position:fixed; inset:0; z-index:72; background:#f5f5f7; display:flex; flex-direction:column; }
   .selHead { background:#fff; border-bottom:1px solid var(--line); padding:12px 16px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; } .selHead b { font-size:16px; flex:1; min-width:220px; } .selHead small { display:block; font-weight:normal; color:var(--sub); font-size:12px; margin-top:2px; }
   .selGrid { flex:1; overflow-y:auto; padding:12px; display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); grid-auto-rows:max-content; gap:12px; align-content:start; }
@@ -525,7 +532,7 @@ try{if(location.hostname==='nonohp.github.io'){
       <div id="refSites"></div>
       <div id="refMsg" class="hint" style="white-space:pre-line"></div>
       <button class="btn wide hidden" id="btnCands" style="margin-top:8px" onclick="openCands()"></button>
-      <div class="drop">別のウィンドウのサイトから、画像をここへドラッグ<br>（何枚でも。この画面のどこに落としても入ります）</div>
+      <div class="drop">別のウィンドウのサイトから、画像をここへドラッグ<br>（何枚でもためておき、最後に「まとめて読み込む」。画面のどこに落としても入ります）</div>
       <input type="file" id="addRefPhotos" accept="image/*" multiple class="hidden">
       <div class="thumbs" id="dRefThumbs"></div>
       <button class="btn wide" style="margin-top:10px" onclick="rewriteFromSites()">この参考で、タイトルと商品説明を作り直す</button>
@@ -737,7 +744,7 @@ async function prepareSheets() {
 }
 
 window.addEventListener('beforeunload', (e) => {
-  if (Object.keys(ORDER.wait).length || CAT.n > 0 || QUEUE.some(q => q.state === '待ち' || q.state === '処理中' || (SHOOT && q.state === 'エラー' && !q.origId))) { e.preventDefault(); e.returnValue = ''; } // 撮影ページの送れていない写真は閉じると消える
+  if ([...DROPS.values()].some(l => l.length) || Object.keys(ORDER.wait).length || CAT.n > 0 || QUEUE.some(q => q.state === '待ち' || q.state === '処理中' || (SHOOT && q.state === 'エラー' && !q.origId))) { e.preventDefault(); e.returnValue = ''; } // 撮影ページの送れていない写真は閉じると消える
 });
 
 // 広い画面では、左に一覧（とりまとめ か 一覧）・右に商品の中身を並べる
@@ -768,6 +775,7 @@ function showTab(name, keepScroll) {
   // 参考の欄は、広い画面のとりまとめでは左の一覧の下に置く
   const slot = $(split && home && detail ? 'refSlotHome' : 'refSlot'); if ($('refCard').parentNode !== slot) slot.appendChild($('refCard'));
   setHeaderH();
+  drawTray();
   if (home) renderHome();
   if (list && changed) renderList();
   if (!keepScroll) window.scrollTo(0, 0);
@@ -1283,6 +1291,7 @@ async function okNext() {
     if (titleLen() <= STATE.titleMax) showMsg(`タイトルが${STATE.titleMax}文字を超えていたので縮めました。よければ、もう一度「出品OKにして次へ」を押してください。`, 'info');
     return;
   }
+  if (dropsOf(no).length) { showMsg(`まだ読み込んでいない画像が${dropsOf(no).length}枚あります。画面の下の「まとめて読み込む」か「全部取り消す」を押してから、もう一度押してください。`); return; }
   const next = nextReview(no);
   showMsg(''); busy('保存しています...');
   const ahead = next ? call('apiGetItem', next.no).catch(() => null) : null;
@@ -2350,6 +2359,11 @@ async function fetchRef(url) {
 }
 /** Amazon は中継サーバーを断るので、拡張機能（1.1〜）があれば、自分の Chrome で商品ページを開いて読む */
 const isAmazon = u => { try { return /^((www\.)?amazon\.co\.jp|amzn\.(asia|to))$/.test(new URL(u).hostname); } catch (e) { return false; } };
+/** Amazon の URL に入っている商品名（…/商品名/dp/番号）。ページを読めないときの手がかり */
+function amazonName(u) {
+  if (!isAmazon(u)) return '';
+  try { const m = new URL(u).pathname.match(/^\/(?:-\/[a-z]{2}\/)?([^/]+)\/dp\//), t = m ? decodeURIComponent(m[1]).replace(/[-_\s]+/g, ' ').trim() : ''; return t.length >= 4 && !/^(gp|dp)$/.test(t) ? t : ''; } catch (e) { return ''; }
+}
 const extCanRead = () => parseFloat(document.documentElement.dataset.auctownExt || '0') >= 1.1;
 const canExt = () => !/iPhone|iPad|Android/.test(navigator.userAgent);
 let EXTQ = Promise.resolve(); // タブを一度にいくつも開かないよう、1つずつ
@@ -2455,21 +2469,23 @@ async function loadSites(urls, onlyPhotos) {
   catch (e) { notes.push('URLを保存できませんでした：' + errText(e)); }
   if (files.length) await addRefFiles(files, no);
   if (!still()) return;
-  let n = 0, needExt = false;
+  let n = 0, needExt = false, named = false;
   got.forEach(g => {
     const host = new URL(g.u).hostname;
     if (g.e) NG_SITES.add(g.u); else NG_SITES.delete(g.u);
+    if (g.e && amazonName(g.u)) { named = true; notes.push(`URL に書かれた商品名「${amazonName(g.u)}」を使って文を作ります（仕様はページを読めたときだけ入ります）`); }
     if (g.e && g.e.robot) { notes.push(`${host}：自動では読めませんでした（${errText(g.e)}）。\n${PASTE_HOW}`); needExt = needExt || (isAmazon(g.u) && canExt() && !extCanRead()); return; }
     if (g.e) { notes.push(`${host}：写真は読めませんでした（${errText(g.e)}）。画像を直接ドラッグしてください。文章は、作り直すときに AI が読みに行きます`); return; }
     if (g.r.kind === 'image') return;
     const l = pageImages(g.r); n += l.length; addCands(l);
     if (!l.length) notes.push(`${host}：写真が見つかりませんでした。画像を直接ドラッグしてください`);
   });
-  msg.textContent = notes.join('\n');
-  if (needExt) msg.appendChild(extGuide('Amazon も URL だけで読めるようにする（最初に1回だけ準備）'));
+  const tell = () => { msg.textContent = notes.join('\n'); if (needExt) msg.appendChild(extGuide('Amazon も URL だけで仕様まで読めるようにする（最初に1回だけ準備）')); };
+  tell();
   drawCandBtn();
   const read = got.some(g => g.r && g.r.kind === 'html');
   if (n) openCands();
+  else if (named && !read && !onlyPhotos) { await rewriteFromSites(''); if (still()) tell(); } // 文を作ると画面が描き直されるので、案内をもう一度出す
   else if (read && !onlyPhotos) await rewriteFromSites(notes.join('\n')); // 選ぶ写真がなければ、すぐに文を作る
 }
 // ---------- 商品ページの写真を選ぶ ----------
@@ -2570,7 +2586,7 @@ async function rewriteFromSites(note) {
 }
 /** ページの本文（AI に渡す）。商品のデータ・題名・説明・本文の順 */
 API.readPage = async url => {
-  const c = PAGES.get(url), r = c && Date.now() - c.at < 10 * 60 * 1000 ? c.r : await fetchPage(url);
+  const c = PAGES.get(url), r = c && Date.now() - c.at < 10 * 60 * 1000 ? c.r : await fetchPage(url).catch(e => { const n = amazonName(url); if (!n) throw e; return { ext: true, kind: 'html', text: `商品名：${n}\nURLの表記：${decodeURIComponent(new URL(url).pathname.split('/dp/')[0]).slice(1)}（空白がハイフンになっている。型式のハイフンはこちらで確かめる）\n（ページは読めず、URL に書かれた商品名だけ。ここにない仕様は書かない）` }; });
   if (r.kind !== 'html') return '';
   if (r.ext) return r.text;
   const doc = new DOMParser().parseFromString(decodePage(r), 'text/html'), out = [];
@@ -2594,16 +2610,55 @@ async function fetchImages(urls) {
   await Promise.all([0, 1, 2, 3].map(async () => { while (k < urls.length) { const i = k++; try { got[i] = { u: urls[i], f: await refImageFile(urls[i]) }; } catch (e) { got[i] = { u: urls[i], e }; } } }));
   return got;
 }
-/** よそのサイトの画像を読んで、まとめて参考画像に入れる。入ったURLを返す（読めないものがあっても、残りは入れる） */
-async function addRefFrom(urls) {
-  const no = STATE.current.no;
-  busy(`画像${urls.length}枚を読み込んでいます...`);
-  const got = await fetchImages(urls);
-  busy('');
-  const ok = got.filter(g => g.f), ng = got.filter(g => g.e);
-  const saved = ok.length ? await addRefFiles(ok.map(g => g.f), no, true) : false;
-  if (ng.length) showMsg(`${ng.length}枚は読めませんでした（${errText(ng[0].e)}）。画像を保存して「ファイルから」で入れてください。`);
-  return saved ? ok.map(g => g.u) : [];
+// ---------- 落とした画像をためるトレイ（商品ごと）。「まとめて読み込む」で、一度に出品写真へ入れる ----------
+const DROPS = new Map(); // 管理番号 → [{key, file か url, src, ng}]
+const dropsOf = no => DROPS.get(no) || [];
+function stageDrops(items) {
+  const no = STATE.current.no, l = dropsOf(no);
+  items.forEach(x => { if (!l.some(y => y.key === x.key)) l.push(Object.assign(x, { src: x.file ? URL.createObjectURL(x.file) : x.url })); });
+  DROPS.set(no, l); drawTray();
+}
+function dropOut(no, out) { out.forEach(x => { if (x.file) URL.revokeObjectURL(x.src); }); DROPS.set(no, dropsOf(no).filter(x => !out.includes(x))); drawTray(); }
+function drawTray() {
+  const old = $('dropTray'); if (old) old.remove();
+  const no = STATE.current && STATE.current.no, l = no && !$('viewDetail').classList.contains('hidden') ? dropsOf(no) : [];
+  document.body.classList.toggle('tray', !!l.length); if (!l.length) return;
+  const box = document.createElement('div'); box.id = 'dropTray';
+  const t = document.createElement('b'); t.textContent = `${no} に入れる画像 ${l.length}枚（続けて落とせます）`;
+  const shots = document.createElement('div'); shots.className = 'shots';
+  l.forEach(x => {
+    const d = document.createElement('div'); d.className = 'shot' + (x.ng ? ' ng' : ''); if (x.ng) d.title = x.ng;
+    const im = document.createElement('img'); im.referrerPolicy = 'no-referrer'; im.alt = ''; im.onerror = () => { im.replaceWith('表示できません'); }; im.src = x.src;
+    const b = document.createElement('button'); b.textContent = '✕'; b.title = '取り消す'; b.onclick = () => dropOut(no, [x]);
+    d.append(im, b); shots.appendChild(d);
+  });
+  const bar = document.createElement('div'); bar.className = 'row';
+  const add = (label, cls, fn) => { const b = document.createElement('button'); b.className = 'btn ' + cls; b.textContent = label; b.onclick = fn; bar.appendChild(b); };
+  add(`${l.length}枚をまとめて読み込む（出品写真へ）`, 'main', () => loadDrops('sell')); add('参考だけに入れる', 'sm', () => loadDrops('ref')); add('全部取り消す', 'sm', () => dropOut(no, l.slice()));
+  box.append(t, shots, bar); document.body.appendChild(box); shots.scrollLeft = shots.scrollWidth;
+}
+async function loadDrops(to) {
+  const no = STATE.current.no, l = dropsOf(no).slice(), notes = []; if (!l.length) return;
+  busy(`画像${l.length}枚を読み込んでいます...`);
+  try {
+    const web = l.filter(x => x.url), got = await fetchImages(web.map(x => x.url));
+    l.forEach(x => { x.ng = ''; }); web.forEach((x, i) => { if (got[i].f) x.got = got[i].f; else x.ng = errText(got[i].e); });
+    const ok = l.filter(x => !x.ng), ng = l.filter(x => x.ng);
+    if (ng.length) notes.push(`${ng.length}枚は読めませんでした（${ng[0].ng}）。下に赤い枠で残しています。画像を保存してから落とすと入ります`);
+    if (ok.length) {
+      const imgs = []; for (const x of ok) imgs.push(...await resizeAll([x.file || x.got], null, !x.file)); // 落とした順のまま
+      busy(`${to === 'sell' ? '出品写真' : '参考画像'}に${ok.length}枚を入れています...`);
+      const here = () => STATE.current && STATE.current.no === no;
+      if (to === 'sell') {
+        await orderSaved();
+        const list = await call('apiAddPhotos', no, imgs); if (here()) renderPhotos(list);
+        const over = list.filter(x => x.use === false).length; if (over) notes.push(`出品に使えるのは${YAHOO.MAX_PHOTOS}枚までなので、${over}枚は「参考の写真」に入っています。ドラッグで入れ替えられます`);
+      } else { const list = await refTurn(() => call('apiAddRefPhotos', no, imgs)); if (here()) renderRefPhotos(list); }
+      dropOut(no, ok); toast(`${ok.length}枚を${to === 'sell' ? '出品写真' : '参考画像'}に入れました`);
+    }
+  } catch (e) { notes.push('画像を入れられませんでした：' + errText(e)); }
+  busy(''); drawTray();
+  if (notes.length) showMsg(notes.join('\n'));
 }
 // よそのウィンドウから画像を落とす。写真の並べ替え（VIEW.drag）や、文字の移動には手を出さない
 function refDrag(ev) {
@@ -2625,8 +2680,8 @@ document.addEventListener('drop', async ev => {
   const srcs = Array.from(new DOMParser().parseFromString(dt.getData('text/html') || '', 'text/html').querySelectorAll('img[src]')).map(x => x.getAttribute('src'))
     .filter((u, i, a) => /^(https?:|data:image\/)/.test(u) && a.indexOf(u) === i);
   const links = siteUrls(dt.getData('text/uri-list'));
-  if (files.length) { await addRefFiles(files); return; }
-  if (srcs.length) { await addRefFrom(srcs); return; }
+  if (files.length) { stageDrops(files.map(f => ({ key: [f.name, f.size, f.lastModified].join('/'), file: f }))); return; }
+  if (srcs.length) { stageDrops(srcs.map(u => ({ key: u, url: u }))); return; }
   if (links.length) { await loadSites(links); return; }
   toast('画像として読めませんでした');
 });
