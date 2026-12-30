@@ -63,6 +63,8 @@ try{if(location.hostname==='nonohp.github.io'){
   .item { cursor:pointer; }
   .item .top { display:flex; justify-content:space-between; gap:8px; }
   .item .no { font-weight:bold; }
+  .pick { display:inline-flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; margin:-12px 0 -12px -12px; cursor:pointer; vertical-align:middle; }
+  .pick input { width:22px; height:22px; margin:0; accent-color:var(--main); cursor:pointer; }
   .item .t { color:var(--sub); font-size:13px; margin-top:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .badge { font-size:12px; padding:2px 8px; border-radius:999px; background:#eee; white-space:nowrap; }
   .b-解析済 { background:#fff3cd; } .b-生成済 { background:#d7ecff; } .b-出品OK { background:#ffe3f1; } .b-出品済 { background:#d9f5df; }
@@ -1423,6 +1425,8 @@ function renderList() {
     (STATE.filter === 'すべて' || (STATE.filter === '確認待ち' ? it.status === '生成済' : STATE.filter === '出品待ち' ? it.status === '出品OK' : STATE.filter === '要対応' ? needsAction(it) : STATE.filter === '発送待ち' ? waitingShip(it) : it.status === STATE.filter)) &&
     (!q || (it.no + ' ' + it.name + ' ' + it.model + ' ' + it.title).toLowerCase().includes(q)));
   if (STATE.filter === '出品待ち' && (items.length || ZIPPED.length)) box.appendChild(auctownCard(items.length));
+  const pick = STATE.filter === '出品待ち' && items.length ? listedCard(items.map(it => it.no)) : null;
+  if (pick) box.appendChild(pick.card);
   if (!items.length) { box.insertAdjacentHTML('beforeend', '<p style="color:#777">該当する商品はありません。</p>'); return; }
   items.forEach(it => {
     const c = document.createElement('div'); c.className = 'card item';
@@ -1430,6 +1434,7 @@ function renderList() {
     const left = document.createElement('div');
     const no = document.createElement('span'); no.className = 'no'; no.textContent = it.no + ' ';
     const nm = document.createElement('span'); nm.textContent = it.name;
+    if (pick) left.appendChild(pick.check(it.no));
     left.append(no, nm);
     const badge = document.createElement('span');
     badge.className = 'badge b-' + it.status;
@@ -1827,13 +1832,33 @@ function auctownCard(n) {
   if (n > 0 && ext) add(`${n}件をオークタウンに登録`, () => makeAuctownZip(true), true);
   if (n > 0) add(ext ? 'ZIP だけ作る' : `出品待ち ${n}件を ZIP にする`, () => makeAuctownZip(false), !ext);
   const listed = [...new Set(done.concat(ZIPPED))].filter(no => STATE.items.some(it => it.no === no && it.status === '出品OK'));
-  if (listed.length) add(`オークタウンに入れた ${listed.length}件を出品済にする`, () => markZippedListed(listed));
+  if (listed.length && listed.length < STATE.items.filter(it => it.status === '出品OK').length) add(`オークタウンに入れた ${listed.length}件を出品済にする`, () => markZippedListed(listed));
   const a = document.createElement('a'); a.href = 'https://auctown.jp/'; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'オークタウンを開く'; a.style.marginLeft = '8px';
   bar.appendChild(a);
   if (ZIP_URL) { const z = document.createElement('a'); z.href = ZIP_URL; z.target = '_blank'; z.rel = 'noopener'; z.textContent = 'ドライブの ZIP を開く'; z.style.marginLeft = '8px'; bar.appendChild(z); }
   c.append(h, p, bar);
   if (!ext && !/iPhone|iPad|Android/.test(navigator.userAgent)) c.appendChild(extGuide());
   return c;
+}
+/** 出品待ちの商品を、全部またはチェックした分だけ「出品済」にするカード。nos は今の一覧に出ている商品 */
+const PICKED = new Set();
+function listedCard(nos) {
+  [...PICKED].forEach(no => { if (!nos.includes(no)) PICKED.delete(no); }); // 一覧に見えていない商品のチェックは残さない
+  const card = document.createElement('div'); card.className = 'card'; card.id = 'listedCard';
+  const h = document.createElement('h2'); h.textContent = '出品が終わったら';
+  const p = document.createElement('div'); p.className = 'hint'; p.textContent = 'ヤフオクに出した商品を「出品済」にします。一部だけなら、下の商品にチェックを付けてください。';
+  const bar = document.createElement('div'); bar.className = 'row'; bar.style.marginTop = '8px';
+  const all = document.createElement('button'); all.className = 'btn'; all.id = 'btnListedAll'; all.textContent = `${nos.length}件すべて出品済みにする`; all.onclick = () => markZippedListed(nos);
+  const some = document.createElement('button'); some.className = 'btn'; some.id = 'btnListedPicked'; some.onclick = () => markZippedListed(nos.filter(no => PICKED.has(no)));
+  const draw = () => { some.textContent = `チェックした${PICKED.size}件を出品済みにする`; some.disabled = !PICKED.size; };
+  draw(); bar.append(all, some); card.append(h, p, bar);
+  const check = no => {
+    const l = document.createElement('label'); l.className = 'pick'; l.onclick = ev => ev.stopPropagation(); // 詳細を開かない
+    const i = document.createElement('input'); i.type = 'checkbox'; i.checked = PICKED.has(no); i.setAttribute('aria-label', `${no} を選ぶ`);
+    i.onchange = () => { if (i.checked) PICKED.add(no); else PICKED.delete(no); draw(); };
+    l.appendChild(i); return l;
+  };
+  return { card, check };
 }
 /** 拡張機能の入れ方（パソコンの Chrome で最初に1回） */
 function extGuide() {
@@ -1988,10 +2013,14 @@ async function makeAuctownZip(send) {
 }
 async function markZippedListed(nos) {
   if (!confirm(`${nos.join('・')} を出品済にしますか？\nヤフオクに出品できたものだけにしてください。`)) return;
+  let done = 0;
   try {
-    for (let i = 0; i < nos.length; i++) { busy(`出品済にしています（${i + 1}/${nos.length}）...`); await call('apiMarkListed', nos[i], true); delete SHARE[nos[i]]; }
-    ZIPPED = []; await refreshList(); toast(`${nos.length}件を出品済にしました`);
-  } catch (e) { showMsg(errText(e)); }
+    for (const no of nos) { busy(`出品済にしています（${done + 1}/${nos.length}）...`); await call('apiMarkListed', no, true); done++; delete SHARE[no]; PICKED.delete(no); ZIPPED = ZIPPED.filter(x => x !== no); }
+    await refreshList(); toast(`${nos.length}件を出品済にしました`);
+  } catch (e) {
+    try { if (done) await refreshList(); } catch (e2) {}
+    showMsg((done < nos.length ? `${nos.length}件のうち${done}件を出品済にしたところで止まりました。\n` : '') + errText(e));
+  }
   busy('');
 }
 function copyText(text) {
