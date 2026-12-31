@@ -11,7 +11,7 @@ case "$mode" in ''|--確認だけ) ;; *) echo "未対応の引数: $mode" >&2; e
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/site"
-git archive HEAD index.html api.js manifest.json icons data | tar -x -C "$stage/site"
+git archive HEAD index.html review.html api.js manifest.json icons data | tar -x -C "$stage/site"
 git show HEAD:cloudflare/_worker.js > "$stage/site/_worker.js"
 # オークタウン登録用の Chrome 拡張機能（ツールの一覧「出品待ち」からダウンロードする）
 git archive --format=zip -o "$stage/site/auctown-ext.zip" HEAD extension

@@ -1960,7 +1960,34 @@ JSONのみで出力: {"category": "大分類 > … > 一番下"}` }], true);
     } catch (e) { return null; }
   }
 
+  // Only open the owner's private review files. Keep the write target in this closure.
+  async function openReview() {
+    const find = async (parent,name) => {
+      const files = await driveList("'"+parent+"' in parents and name='"+name+"' and trashed=false and 'me' in owners", 'id,shared');
+      if(files.length!==1 || files[0].shared) throw Error(name+' を確認できません。撮影用のGoogleアカウントと同期状態をご確認ください。');
+      return files[0].id;
+    };
+    const dir = await find('root','ヤフオク出品確認');
+    const [draft,feedback] = await Promise.all(['drafts.json','comments.json'].map(n=>find(dir,n)));
+    const read = id=>gjson(DRIVE+'/'+id+'?alt=media',{cache:'no-store'});
+    const [data,notes] = await Promise.all([read(draft),read(feedback)]);
+    if(!data.batch || data.batch!==notes.batch) throw Error('下書きとコメントの版が一致しません');
+    let revision=notes.revision;
+    async function save(items) {
+      const current=await read(feedback);
+      if(current.batch!==data.batch || current.revision!==revision) throw Error('別の端末で更新されました。入力を控え、再読み込みしてください');
+      const next=crypto.randomUUID();
+      await gjson('https://www.googleapis.com/upload/drive/v3/files/'+feedback+'?uploadType=media',{
+        method:'PATCH',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({batch:data.batch,revision:next,updated:new Date().toISOString(),items})
+      });
+      notes.revision=revision=next;
+    }
+    return {data,notes,save};
+  }
+
   const API = {
+    openReview,
     unlocked,
     cfg: cfg, saveCfg: saveCfg, signIn: signIn, loggedIn: loggedIn, loginLeft: loginLeft, setupSheets: setupSheets, onLoginNeeded: null,
     apiInit, apiListItems, apiGetItem, apiSaveOriginals, apiListInbox, apiClaimInbox, apiInboxFiles, apiInboxError, apiInboxRetry, apiDeleteInbox, apiReserveNo, apiReleaseNo, apiRegisterItem, apiUpdateInputs, apiUpdateListing, apiGenerate, apiRefine, apiSaveFinal, apiSetAddUrl,
