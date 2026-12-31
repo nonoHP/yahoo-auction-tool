@@ -5,7 +5,7 @@
 import glob, json, os, subprocess, sys, tempfile
 
 DB = 'yahoo-review'
-SEND = ('no', 't', 'desc', 'path', 'price', 'need', 'ship', 'ret', 'state', 'photos')  # ここに無い項目は公開先に置かない
+SEND = ('no', 't', 'desc', 'path', 'price', 'need', 'ship', 'ret', 'state', 'photos', 'refs')  # ここに無い項目は公開先に置かない
 
 def folder():
     found = glob.glob(os.path.expanduser('~/Library/CloudStorage/GoogleDrive-*/マイドライブ/ヤフオク出品確認'))

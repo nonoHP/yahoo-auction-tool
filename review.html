@@ -8,9 +8,9 @@ a,summary{color:#106655}header,article,footer{padding:16px;background:white;bord
 button,input,select,textarea{font:inherit;border:1px solid #bdd2cb;border-radius:9px;background:#fff;padding:9px;color:inherit;max-width:100%}button{cursor:pointer}
 button[aria-pressed=true],#login,#save{background:#116656;color:white}textarea,select{width:100%;margin:6px 0}textarea{background:#f4faf8}
 nav,.choices,footer{display:flex;gap:6px;align-items:center;justify-content:space-between;flex-wrap:wrap}article{margin-top:14px}
-.rail{display:flex;overflow:auto;gap:6px;margin:10px 0}.rail img{width:118px;height:135px;object-fit:contain;background:#f6f7f7;cursor:zoom-in;border-radius:6px}
+.rail{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:4px 0 10px}.rail figure{margin:0;position:relative;min-width:0}.rail img{display:block;width:100%;aspect-ratio:1;object-fit:contain;background:#f6f7f7;cursor:zoom-in;border-radius:6px}.rail figcaption{position:absolute;left:4px;top:4px;padding:0 6px;border-radius:5px;background:#173639cc;color:#fff;font-size:11px;pointer-events:none}.shots{display:block;color:#49605d;font-size:13px}
 pre{font:inherit;white-space:pre-wrap;margin:10px 0}aside{padding:10px;background:#fff4dc;border-radius:8px;margin:12px 0}details{border-top:1px solid #dae6e3;padding:9px 0}summary{cursor:pointer;font-weight:bold}
-footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,696px);box-shadow:0 -3px 14px #19393915;padding:10px 12px max(10px,env(safe-area-inset-bottom));font-size:14px}#status{flex:1}dialog{padding:6px;border:none;border-radius:12px}dialog img{max-width:88vw;max-height:80vh}dialog::backdrop{background:#001a20d9}[hidden]{display:none}
+footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,696px);box-shadow:0 -3px 14px #19393915;padding:10px 12px max(10px,env(safe-area-inset-bottom));font-size:14px}#status{flex:1}dialog{padding:6px;border:none;border-radius:12px}dialog img{width:88vw;max-height:80vh;object-fit:contain}dialog::backdrop{background:#001a20d9}[hidden]{display:none}
 </style>
 <header><nav><a href="/">商品管理</a><a href="/#shoot">撮影へ</a></nav>
 <h1>出品確認</h1>コメントだけでも保存できます。承認しても出品されません。
@@ -21,7 +21,7 @@ footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100
 <dialog><img alt="拡大写真"><br>タップで閉じる</dialog>
 <footer hidden><span role="status" id="status"></span><button id="save">保存</button><button id="next">次へ ↓</button></footer>
 <template>
-<article><nav><b></b><strong></strong></nav><h2></h2><small class="title-count"></small><div class="rail"></div>
+<article><nav><b></b><strong></strong></nav><h2></h2><small class="title-count"></small><small class="shots"></small><div class="rail"></div>
 <pre></pre>
 <small class="path"></small>
 <aside></aside>
@@ -79,10 +79,14 @@ function render(){
    counter.textContent+='（上限超過）';
    counter.classList.add('over-limit');
   }
-  for(const data of r.photos){
-   const img=new Image();img.src='data:image/jpeg;base64,'+data;img.alt=r.no+' 実物写真';
-   img.onclick=()=>{$('dialog img').src=img.src;$('dialog').showModal()};q('.rail').append(img);
-  }
+  const refs=r.refs||[];
+  q('.shots').textContent=`画像 ${r.photos.length+refs.length}枚（実物 ${r.photos.length}・参考 ${refs.length}）`;
+  [...r.photos.map(d=>[d,false]),...refs.map(d=>[d,true])].forEach(([data,ref])=>{
+   const fig=document.createElement('figure'),img=new Image();img.src='data:image/jpeg;base64,'+data;img.alt=r.no+(ref?' 参考画像':' 実物写真');
+   img.onclick=()=>{$('dialog img').src=img.src;$('dialog').showModal()};fig.append(img);
+   if(ref){const c=document.createElement('figcaption');c.textContent='参考';fig.append(c)}
+   q('.rail').append(fig);
+  });
   q('pre').textContent=r.desc.trim();
   q('.path').textContent='カテゴリ　'+r.path;
   q('aside').textContent='要確認　'+r.need;
