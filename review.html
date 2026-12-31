@@ -5,6 +5,7 @@
 <script src="/api.js"></script>
 <style>
 *{box-sizing:border-box}body{margin:auto;max-width:720px;padding:14px 12px 110px;font:16px/1.6 system-ui;color:#173639;background:#edf3f1;overflow-wrap:anywhere}
+.title-count{display:block;color:#49605d;font-size:13px;margin:2px 0 8px}.title-count.over-limit{color:#a12616;font-weight:700}
 a,summary{color:#106655}header,article,footer{padding:16px;background:white;border-radius:16px}h1,h2{font-size:20px;margin:6px 0}h1{font-size:24px}
 button,input,select,textarea{font:inherit;border:1px solid #bdd2cb;border-radius:9px;background:#fff;padding:9px;color:inherit;max-width:100%}button{cursor:pointer}
 button[aria-pressed=true],#login,#save{background:#116656;color:white}textarea,select{width:100%;margin:6px 0}textarea{background:#f4faf8}
@@ -22,7 +23,7 @@ footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100
 <dialog><img alt="拡大写真"><br>タップで閉じる</dialog>
 <footer hidden><span role="status" id="status"></span><button id="save">保存</button><button id="next">次へ ↓</button></footer>
 <template>
-<article><nav><b></b><strong></strong></nav><h2></h2><div class="rail"></div>
+<article><nav><b></b><strong></strong></nav><h2></h2><small class="title-count"></small><div class="rail"></div>
 <pre></pre><details><summary>発送・返品・その他</summary><pre></pre></details>
 <details><summary>購入履歴・価格の根拠・カテゴリ</summary><pre></pre></details>
 <aside></aside>
@@ -71,6 +72,13 @@ function render(){
   q('b').textContent=r.no+'　'+r.state;
   q('strong').textContent=(r.note==='台帳維持'?'台帳額 ':'仮価格 ')+Number(r.price).toLocaleString()+'円';
   q('h2').textContent=r.t;
+  const titleLength=Array.from(r.t).length;
+  const counter=q('.title-count');
+  counter.textContent=`タイトル ${titleLength} / 65文字`;
+  if(titleLength>65){
+   counter.textContent+='（上限超過）';
+   counter.classList.add('over-limit');
+  }
   for(const data of r.photos){
    const img=new Image();img.src='data:image/jpeg;base64,'+data;img.alt=r.no+' 実物写真';
    img.onclick=()=>{$('dialog img').src=img.src;$('dialog').showModal()};q('.rail').append(img);
