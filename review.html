@@ -1,11 +1,9 @@
 <!doctype html>
 <html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>出品確認・コメント</title>
-<script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="/api.js"></script>
 <style>
 *{box-sizing:border-box}body{margin:auto;max-width:720px;padding:14px 12px 110px;font:16px/1.6 system-ui;color:#173639;background:#edf3f1;overflow-wrap:anywhere}
-.title-count{display:block;color:#49605d;font-size:13px;margin:2px 0 8px}.title-count.over-limit{color:#a12616;font-weight:700}
+.path{display:block;color:#49605d;font-size:13px;margin:6px 0}.title-count{display:block;color:#49605d;font-size:13px;margin:2px 0 8px}.title-count.over-limit{color:#a12616;font-weight:700}
 a,summary{color:#106655}header,article,footer{padding:16px;background:white;border-radius:16px}h1,h2{font-size:20px;margin:6px 0}h1{font-size:24px}
 button,input,select,textarea{font:inherit;border:1px solid #bdd2cb;border-radius:9px;background:#fff;padding:9px;color:inherit;max-width:100%}button{cursor:pointer}
 button[aria-pressed=true],#login,#save{background:#116656;color:white}textarea,select{width:100%;margin:6px 0}textarea{background:#f4faf8}
@@ -16,8 +14,8 @@ footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100
 </style>
 <header><nav><a href="/">商品管理</a><a href="/#shoot">撮影へ</a></nav>
 <h1>出品確認</h1>コメントだけでも保存できます。承認しても出品されません。
-<p id="info">撮影と同じGoogleアカウントで開いてください。</p>
-<button id="login">Googleにログインして開く</button>
+<p id="info">読み込み中…</p>
+<button id="retry" hidden>もう一度読み込む</button>
 <select hidden id="jump" aria-label="商品を選択"></select></header>
 <main></main>
 <dialog><img alt="拡大写真"><br>タップで閉じる</dialog>
@@ -25,43 +23,45 @@ footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100
 <template>
 <article><nav><b></b><strong></strong></nav><h2></h2><small class="title-count"></small><div class="rail"></div>
 <pre></pre>
-<details><summary>購入履歴・価格の根拠・カテゴリ</summary><pre></pre></details>
+<small class="path"></small>
 <aside></aside>
 <label>コメント<textarea rows="3" placeholder="例　開封済み。付属品は写真の通りです。"></textarea></label>
 <label>即決価格案　<input type="number" min="1" step="1" inputmode="numeric" style="width:132px"> 円</label>
 <p class="choices"></p></article>
 </template>
 <script>
-const $=s=>document.querySelector(s), login=$('#login'), info=$('#info'), jump=$('#jump'), msg=$('#status');
-let session,items,rows,key,dirty=false,busy=false,timer;
+const $=s=>document.querySelector(s), retry=$('#retry'), info=$('#info'), jump=$('#jump'), msg=$('#status');
+const KEY='review-unsent';
+let items,rows,changed=new Set(),busy=false,timer;
 const states=['未確認','修正依頼','保留','承認'];
 function summary(){
  const state=r=>items[r.no]?.state||states[0];
  info.textContent=states.map(s=>s+' '+rows.filter(r=>state(r)===s).length).join('　');
  rows.forEach((r,i)=>jump.options[i].textContent=(i+1)+' / '+rows.length+'　'+state(r)+'　'+r.no+' '+r.t);
 }
-function edit(){
- dirty=true;summary();msg.textContent='未保存';
- try{localStorage.setItem(key,JSON.stringify({revision:session.notes.revision,items}))}catch{}
+const unsent=()=>Object.fromEntries([...changed].map(no=>[no,items[no]]));
+function keep(){try{changed.size?localStorage.setItem(KEY,JSON.stringify(unsent())):localStorage.removeItem(KEY)}catch{}}
+function edit(no){
+ changed.add(no);summary();msg.textContent='未保存';keep();
  clearTimeout(timer);timer=setTimeout(sync,850);
 }
 async function sync(){
- if(busy||!dirty)return;
+ if(busy||!changed.size)return;
  if($('input:invalid')){msg.textContent='即決額を正の整数にしてください';return}
  busy=true;msg.textContent='保存中…';
- const snapshot=JSON.stringify(items);
+ const sent=unsent(),body=JSON.stringify({items:sent});
+ let ok=false;
  try{
-  if(!API.loggedIn())throw Error('ログイン期限切れ');
-  await session.save(JSON.parse(snapshot));
-  if(snapshot===JSON.stringify(items)){
-   dirty=false;msg.textContent='ドライブに保存済み';
-   try{localStorage.removeItem(key)}catch{}
-  }else edit();
- }catch(e){msg.textContent='未保存　'+e.message;if(!API.loggedIn())$('#save').textContent='再ログイン'}
- finally{busy=false}
+  const res=await fetch('/review-api',{method:'POST',headers:{'Content-Type':'application/json'},body});
+  if(res.status===401)throw Error('パスワードの期限切れです。再読み込みしてください（入力は残ります）');
+  if(!res.ok)throw Error((await res.json().catch(()=>({}))).error||'通信できません');
+  for(const [no,v] of Object.entries(sent))if(JSON.stringify(items[no])===JSON.stringify(v))changed.delete(no);
+  keep();ok=true;msg.textContent=changed.size?'未保存':'保存しました';
+ }catch(e){msg.textContent='未保存　'+e.message}
+ finally{busy=false;if(ok&&changed.size)timer=setTimeout(sync,300)}
 }
-$('#save').onclick=async()=>{try{if(!API.loggedIn())await API.signIn();$('#save').textContent='保存';sync()}catch(e){msg.textContent=e.message}};
-window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=''}};
+$('#save').onclick=sync;
+window.onbeforeunload=e=>{if(changed.size){e.preventDefault();e.returnValue=''}};
 document.onvisibilitychange=()=>{if(document.hidden)sync()};
 function render(){
  jump.replaceChildren();$('main').replaceChildren();
@@ -70,7 +70,7 @@ function render(){
   const c=$('template').content.firstElementChild.cloneNode(true),q=s=>c.querySelector(s);
   const item=items[r.no]||{},memo=q('textarea'),price=q('input');
   q('b').textContent=r.no+'　'+r.state;
-  q('strong').textContent=(r.note==='台帳維持'?'台帳額 ':'仮価格 ')+Number(r.price).toLocaleString()+'円';
+  q('strong').textContent='即決案 '+Number(r.price).toLocaleString()+'円';
   q('h2').textContent=r.t;
   const titleLength=Array.from(r.t).length;
   const counter=q('.title-count');
@@ -84,13 +84,13 @@ function render(){
    img.onclick=()=>{$('dialog img').src=img.src;$('dialog').showModal()};q('.rail').append(img);
   }
   q('pre').textContent=r.desc.trim();
-  q('details pre').textContent=[r.amazon,r.rakuten,r.why,r.path].join('\n\n');
+  q('.path').textContent='カテゴリ　'+r.path;
   q('aside').textContent='要確認　'+r.need;
-  memo.value=item.memo||'';price.value=item.price??r.price;price.required=true;
+  memo.value=item.memo||'';price.value=item.price||r.price;price.required=true;
   let state=item.state||states[0];
   function mark(){[...q('.choices').children].forEach(b=>b.setAttribute('aria-pressed',b.textContent===state))}
   function update(s){
-   state=s;items[r.no]={memo:memo.value,price:price.value,state};mark();edit();
+   state=s;items[r.no]={memo:memo.value,price:price.value===String(r.price)?'':price.value,state};mark();edit(r.no);
   }
   for(const s of states){
    const b=document.createElement('button');b.textContent=s;b.onclick=()=>update(s);q('.choices').append(b)
@@ -110,17 +110,18 @@ window.onscroll=()=>{
 $('#next').onclick=()=>go((jump.selectedIndex+1)%rows.length);
 $('dialog').onclick=()=>$('dialog').close();
 async function openPage(){
- login.disabled=true;info.textContent='読み込み中…';
+ retry.hidden=true;info.textContent='読み込み中…';
  try{
-  if(!API.loggedIn())await API.signIn();
-  session=await API.openReview();rows=session.data.items;items=session.notes.items;
-  key='review-'+session.data.batch;
-  let pending;try{pending=JSON.parse(localStorage.getItem(key))}catch{}
-  if(pending&&pending.revision===session.notes.revision)items=pending.items;
-  render();login.hidden=true;msg.textContent='Googleドライブに自動保存';
-  if(pending&&items===pending.items)edit();
-  else if(pending)msg.textContent='端末に旧版の未送信メモあり。ドライブの最新版を表示中';
- }catch(e){info.textContent=e.message;login.disabled=false;login.textContent='再試行'}
+  const res=await fetch('/review-api',{cache:'no-store'});
+  if(res.status===401){location.reload();return}
+  const body=await res.json().catch(()=>({}));
+  if(!res.ok)throw Error(body.error||'読み込めませんでした');
+  rows=body.data.items;items=body.items;
+  let pending;try{pending=JSON.parse(localStorage.getItem(KEY))}catch{}
+  if(pending)Object.assign(items,pending);
+  render();msg.textContent='自動で保存します';
+  if(pending)Object.keys(pending).forEach(edit);
+ }catch(e){info.textContent=e.message;retry.hidden=false}
 }
-login.onclick=openPage;if(API.loggedIn())openPage();
+retry.onclick=openPage;openPage();
 </script></html>

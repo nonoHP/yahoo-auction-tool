@@ -1,0 +1,10 @@
+# 公開のときだけ使う設定（tools/publish.sh が読む）。パスワードなどの Secret はここに書かない（Cloudflare 側に残る）
+name = "yahoo-auction-tool"
+compatibility_date = "2026-12-15"
+pages_build_output_dir = "site"
+
+# 出品確認（/review）の下書きとコメント
+[[d1_databases]]
+binding = "REVIEW_DB"
+database_name = "yahoo-review"
+database_id = "8f1478b2-d0ae-4174-bb9b-69cb30861562"
