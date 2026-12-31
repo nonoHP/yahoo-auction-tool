@@ -24,7 +24,7 @@ footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100
 <footer hidden><span role="status" id="status"></span><button id="save">保存</button><button id="next">次へ ↓</button></footer>
 <template>
 <article><nav><b></b><strong></strong></nav><h2></h2><small class="title-count"></small><div class="rail"></div>
-<pre></pre><details><summary>発送・返品・その他</summary><pre></pre></details>
+<pre></pre>
 <details><summary>購入履歴・価格の根拠・カテゴリ</summary><pre></pre></details>
 <aside></aside>
 <label>コメント<textarea rows="3" placeholder="例　開封済み。付属品は写真の通りです。"></textarea></label>
@@ -83,11 +83,8 @@ function render(){
    const img=new Image();img.src='data:image/jpeg;base64,'+data;img.alt=r.no+' 実物写真';
    img.onclick=()=>{$('dialog img').src=img.src;$('dialog').showModal()};q('.rail').append(img);
   }
-  const [intro,...rest]=r.desc.split('②発送について');
-  q('pre').textContent=intro.trim();
-  if(rest.length)q('details pre').textContent='②発送について'+rest.join('②発送について');
-  else q('details').hidden=true;
-  q('details+details pre').textContent=[r.amazon,r.rakuten,r.why,r.path].join('\n\n');
+  q('pre').textContent=r.desc.trim();
+  q('details pre').textContent=[r.amazon,r.rakuten,r.why,r.path].join('\n\n');
   q('aside').textContent='要確認　'+r.need;
   memo.value=item.memo||'';price.value=item.price??r.price;price.required=true;
   let state=item.state||states[0];
