@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """出品確認ページ（/review）のデータをやり取りする。
   python3 tools/review-sync.py push   Drive の下書きをページへ送る（購入履歴や価格の根拠は送らない）
-  python3 tools/review-sync.py pull   ページで入れたコメント・価格・発送方法・状態を読む"""
+  python3 tools/review-sync.py pull   ページで入れたコメント・価格・発送方法・値下げ・状態を読む"""
 import glob, json, os, subprocess, sys, tempfile
 
 DB = 'yahoo-review'
@@ -36,12 +36,12 @@ def push():
     print('送りました', len(data['items']), '件', len(text), '文字')
 
 def pull():
-    out = d1('--command=SELECT no, memo, price, state, ship, updated FROM review_notes ORDER BY updated')
+    out = d1('--command=SELECT no, memo, price, state, ship, cut, updated FROM review_notes ORDER BY updated')
     rows = json.loads(out[out.index('['):])[0]['results']
     with open(os.path.join(folder(), 'comments-web.json'), 'w', encoding='utf-8') as f:
         json.dump(rows, f, ensure_ascii=False, indent=1)
     for r in rows:
-        print(r['no'], r['state'], r['price'] or '(案のまま)', r['ship'] or '(発送は初期)', r['memo'])
+        print(r['no'], r['state'], r['price'] or '(案のまま)', r['ship'] or '(発送は初期)', '値下げ' + r['cut'] + '%' if r['cut'] else '(値下げなし)', r['memo'])
     print('入力あり', len(rows), '件')
 
 if __name__ == '__main__':

@@ -172,6 +172,7 @@ const html = (body, status = 200, extra = {}) =>
 // 出品確認の画面。下書きとコメントは D1（REVIEW_DB）に置く。パスワードの内側でだけ呼ばれる
 const REVIEW_STATES = ['未確認', '修正依頼', '保留', '承認'];
 const REVIEW_SHIPS = ['ゆうパケットポストmini', 'ゆうパケットポスト', 'ゆうパケットプラス', 'ゆうパック', 'ネコポス', '宅急便コンパクト', '宅急便'];
+const REVIEW_CUTS = ['', '5', '10', '15', '20', '25', '30'];
 async function reviewApi(request, env, url) {
   const reply = (body, status = 200) => new Response(body, { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
   const fail = (error, status) => reply(JSON.stringify({ error }), status);
@@ -180,10 +181,10 @@ async function reviewApi(request, env, url) {
   if (request.method === 'GET') {
     const [drafts, notes] = await db.batch([
       db.prepare('SELECT data FROM review_drafts ORDER BY seq'),
-      db.prepare('SELECT no, memo, price, state, ship FROM review_notes'),
+      db.prepare('SELECT no, memo, price, state, ship, cut FROM review_notes'),
     ]);
     if (!drafts.results.length) return fail('下書きがまだありません', 404);
-    const items = Object.fromEntries(notes.results.map(n => [n.no, { memo: n.memo, price: n.price, state: n.state, ship: n.ship || '' }]));
+    const items = Object.fromEntries(notes.results.map(n => [n.no, { memo: n.memo, price: n.price, state: n.state, ship: n.ship || '', cut: n.cut || '' }]));
     // 下書きは大きいので、分けて入れた文字をつなぐだけにする（組み立て直さない）
     return reply('{"data":' + drafts.results.map(r => r.data).join('') + ',"items":' + JSON.stringify(items) + '}');
   }
@@ -193,11 +194,11 @@ async function reviewApi(request, env, url) {
   if (text.length > 200000) return fail('内容が大きすぎます', 413);
   let entries;
   try { entries = Object.entries(JSON.parse(text).items); } catch (e) { return fail('内容を読めません', 400); }
-  const ok = ([no, v]) => no.length <= 80 && v && typeof v.memo === 'string' && v.memo.length <= 4000 && typeof v.price === 'string' && /^\d{0,9}$/.test(v.price) && REVIEW_STATES.includes(v.state) && (v.ship == null || v.ship === '' || REVIEW_SHIPS.includes(v.ship));
+  const ok = ([no, v]) => no.length <= 80 && v && typeof v.memo === 'string' && v.memo.length <= 4000 && typeof v.price === 'string' && /^\d{0,9}$/.test(v.price) && REVIEW_STATES.includes(v.state) && (v.ship == null || v.ship === '' || REVIEW_SHIPS.includes(v.ship)) && (v.cut == null || REVIEW_CUTS.includes(v.cut));
   if (!entries.length || entries.length > 100 || !entries.every(ok)) return fail('内容の形が違います', 400);
   const now = new Date().toISOString();
-  const put = db.prepare('INSERT INTO review_notes(no, memo, price, state, updated, ship) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(no) DO UPDATE SET memo = excluded.memo, price = excluded.price, state = excluded.state, updated = excluded.updated, ship = COALESCE(excluded.ship, review_notes.ship)');
-  await db.batch(entries.map(([no, v]) => put.bind(no, v.memo, v.price, v.state, now, v.ship ?? null)));
+  const put = db.prepare('INSERT INTO review_notes(no, memo, price, state, updated, ship, cut) VALUES(?, ?, ?, ?, ?, ?, ?) ON CONFLICT(no) DO UPDATE SET memo = excluded.memo, price = excluded.price, state = excluded.state, updated = excluded.updated, ship = COALESCE(excluded.ship, review_notes.ship), cut = COALESCE(excluded.cut, review_notes.cut)');
+  await db.batch(entries.map(([no, v]) => put.bind(no, v.memo, v.price, v.state, now, v.ship ?? null, v.cut ?? null)));
   return reply('{"ok":true}');
 }
 

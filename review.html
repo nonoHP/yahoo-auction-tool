@@ -8,7 +8,7 @@ a,summary{color:#106655}header,article,footer{padding:16px;background:white;bord
 button,input,select,textarea{font:inherit;border:1px solid #bdd2cb;border-radius:9px;background:#fff;padding:9px;color:inherit;max-width:100%}button{cursor:pointer}
 button[aria-pressed=true],#login,#save{background:#116656;color:white}textarea,select{width:100%;margin:6px 0}textarea{background:#f4faf8}
 nav,.choices,footer{display:flex;gap:6px;align-items:center;justify-content:space-between;flex-wrap:wrap}article{margin-top:14px}
-.rail{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:4px 0 10px}.rail figure{margin:0;position:relative;min-width:0}.rail img{display:block;width:100%;aspect-ratio:1;object-fit:contain;background:#f6f7f7;cursor:zoom-in;border-radius:6px}.rail figcaption{position:absolute;left:4px;top:4px;padding:0 6px;border-radius:5px;background:#173639cc;color:#fff;font-size:11px;pointer-events:none}.shots{display:block;color:#49605d;font-size:13px}
+.rail{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:4px 0 10px}.rail figure{margin:0;position:relative;min-width:0}.rail img{display:block;width:100%;aspect-ratio:1;object-fit:contain;background:#f6f7f7;cursor:zoom-in;border-radius:6px}.rail figcaption{position:absolute;left:4px;top:4px;padding:0 6px;border-radius:5px;background:#173639cc;color:#fff;font-size:11px;pointer-events:none}article>label{display:block;margin-top:8px}.shots,.cut-info{display:block;color:#49605d;font-size:13px}.cut-info.low{color:#a12616;font-weight:700}
 pre{font:inherit;white-space:pre-wrap;margin:10px 0}aside{padding:10px;background:#fff4dc;border-radius:8px;margin:12px 0}details{border-top:1px solid #dae6e3;padding:9px 0}summary{cursor:pointer;font-weight:bold}
 footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,696px);box-shadow:0 -3px 14px #19393915;padding:10px 12px max(10px,env(safe-area-inset-bottom));font-size:14px}#status{flex:1}dialog{padding:6px;border:none;border-radius:12px}dialog img{width:88vw;max-height:80vh;object-fit:contain}dialog::backdrop{background:#001a20d9}[hidden]{display:none}
 </style>
@@ -26,8 +26,10 @@ footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100
 <small class="path"></small>
 <aside></aside>
 <label>コメント<textarea rows="3" placeholder="例　開封済み。付属品は写真の通りです。"></textarea></label>
-<label>発送方法<select></select></label>
+<label>発送方法<select class="ship"></select></label>
 <label>即決価格案　<input type="number" min="1" step="1" inputmode="numeric" style="width:132px"> 円</label>
+<label>売れ残って再出品するときの値下げ<select class="cut"><option value="">値下げしない</option><option value="5">5%ずつ下げる</option><option value="10">10%ずつ下げる</option><option value="15">15%ずつ下げる</option><option value="20">20%ずつ下げる</option><option value="25">25%ずつ下げる</option><option value="30">30%ずつ下げる</option></select></label>
+<small class="cut-info"></small>
 <p class="choices"></p></article>
 </template>
 <script>
@@ -93,18 +95,25 @@ function render(){
   q('aside').textContent='要確認　'+r.need;
   memo.value=item.memo||'';price.value=item.price||r.price;price.required=true;
   let state=item.state||states[0];
-  const ship=q('select');for(const s of ships)ship.add(new Option(s===r.ship?s+'（初期）':s,s));ship.value=item.ship||r.ship;
+  const ship=q('.ship'),cut=q('.cut'),cutInfo=q('.cut-info');cut.value=item.cut||'';
+  function showCut(){
+   const rate=Number(cut.value),list=[Number(price.value||r.price)];
+   for(let i=0;i<3;i++)list.push(Math.floor(list[i]*(100-rate)/100));
+   const low=rate>0&&list[3]<1000;cutInfo.classList.toggle('low',low);
+   cutInfo.textContent=rate?'再出品3回で '+list.map(n=>n.toLocaleString()+'円').join(' → ')+'（目安）'+(low?'　下限の1,000円を下回ります':''):'';
+  }
+  showCut();for(const s of ships)ship.add(new Option(s===r.ship?s+'（初期）':s,s));ship.value=item.ship||r.ship;
   function showDesc(){q('pre').textContent=r.desc.trim().replace(/(・発送方法：おてがる配送（)[^）]*）/,'$1'+ship.value+'）')}
   showDesc();
   function mark(){[...q('.choices').children].forEach(b=>b.setAttribute('aria-pressed',b.textContent===state))}
   function update(s){
-   state=s;items[r.no]={memo:memo.value,price:price.value===String(r.price)?'':price.value,state,ship:ship.value===r.ship?'':ship.value};mark();edit(r.no);
+   state=s;items[r.no]={memo:memo.value,price:price.value===String(r.price)?'':price.value,state,ship:ship.value===r.ship?'':ship.value,cut:cut.value};mark();edit(r.no);
   }
   for(const s of states){
    const b=document.createElement('button');b.textContent=s;b.onclick=()=>update(s);q('.choices').append(b)
   }
-  memo.oninput=price.oninput=()=>update(state==='保留'?state:'修正依頼');
-  ship.onchange=()=>{showDesc();update(state)};
+  memo.oninput=price.oninput=()=>{showCut();update(state==='保留'?state:'修正依頼')};
+  ship.onchange=()=>{showDesc();update(state)};cut.onchange=()=>{showCut();update(state)};
   mark();$('main').append(c);
  });
  summary();jump.hidden=false;$('footer').hidden=false;
