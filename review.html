@@ -26,6 +26,7 @@ footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100
 <small class="path"></small>
 <aside></aside>
 <label>コメント<textarea rows="3" placeholder="例　開封済み。付属品は写真の通りです。"></textarea></label>
+<label>発送方法<select></select></label>
 <label>即決価格案　<input type="number" min="1" step="1" inputmode="numeric" style="width:132px"> 円</label>
 <p class="choices"></p></article>
 </template>
@@ -34,6 +35,7 @@ const $=s=>document.querySelector(s), retry=$('#retry'), info=$('#info'), jump=$
 const KEY='review-unsent';
 let items,rows,changed=new Set(),busy=false,timer;
 const states=['未確認','修正依頼','保留','承認'];
+const ships=['ゆうパケットポストmini','ゆうパケットポスト','ゆうパケットプラス','ゆうパック','ネコポス','宅急便コンパクト','宅急便'];
 function summary(){
  const state=r=>items[r.no]?.state||states[0];
  info.textContent=states.map(s=>s+' '+rows.filter(r=>state(r)===s).length).join('　');
@@ -87,19 +89,22 @@ function render(){
    if(ref){const c=document.createElement('figcaption');c.textContent='参考';fig.append(c)}
    q('.rail').append(fig);
   });
-  q('pre').textContent=r.desc.trim();
   q('.path').textContent='カテゴリ　'+r.path;
   q('aside').textContent='要確認　'+r.need;
   memo.value=item.memo||'';price.value=item.price||r.price;price.required=true;
   let state=item.state||states[0];
+  const ship=q('select');for(const s of ships)ship.add(new Option(s===r.ship?s+'（初期）':s,s));ship.value=item.ship||r.ship;
+  function showDesc(){q('pre').textContent=r.desc.trim().replace(/(・発送方法：おてがる配送（)[^）]*）/,'$1'+ship.value+'）')}
+  showDesc();
   function mark(){[...q('.choices').children].forEach(b=>b.setAttribute('aria-pressed',b.textContent===state))}
   function update(s){
-   state=s;items[r.no]={memo:memo.value,price:price.value===String(r.price)?'':price.value,state};mark();edit(r.no);
+   state=s;items[r.no]={memo:memo.value,price:price.value===String(r.price)?'':price.value,state,ship:ship.value===r.ship?'':ship.value};mark();edit(r.no);
   }
   for(const s of states){
    const b=document.createElement('button');b.textContent=s;b.onclick=()=>update(s);q('.choices').append(b)
   }
   memo.oninput=price.oninput=()=>update(state==='保留'?state:'修正依頼');
+  ship.onchange=()=>{showDesc();update(state)};
   mark();$('main').append(c);
  });
  summary();jump.hidden=false;$('footer').hidden=false;
